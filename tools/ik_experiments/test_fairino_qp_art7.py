@@ -167,6 +167,22 @@ class NativeTests(unittest.TestCase):
         self.assertFalse(Path(np.__file__).resolve().is_relative_to(adapter.CACHE))
 
     @native_case
+    def test_derived_model_enforces_native_limits_for_both_wrists(self):
+        from scripts.pico4.fairino.vr_demo_wrist import wrist_intersects
+        start = self.seed.copy()
+        start[[5, 6, 12, 13]] = np.radians([52., 36., -52., -36.])
+        outside = start.copy()
+        outside[[6, 13]] = np.radians([50., -50.])
+        goals = {side: self.solver.forward(side, outside) for side in adapter.SIDES}
+        for solve in (self.solver.solve_arms, self.solver.solve_body):
+            with self.assertRaisesRegex(ValueError, 'wrist seed'):
+                solve(goals, outside)
+            result = solve(goals, start)
+            for side, first in [('left', 5), ('right', 12)]:
+                self.assertTrue(wrist_intersects(side, *outside[first:first + 2]))
+                self.assertFalse(wrist_intersects(side, *result['q'][first:first + 2]))
+
+    @native_case
     def test_all_torso_limit_violations_rejected_before_fk_or_ik(self):
         calls = (lambda q: self.solver.forward('left', q), self.solver.frames,
                  lambda q: self.solver.solve_body(dict(left=np.eye(4), right=np.eye(4)), q),

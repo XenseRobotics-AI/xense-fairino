@@ -24,8 +24,6 @@ from vendor_kinematics import VendorKinematics
 from vr_core import (BODY_EPS, KIND, PATH_LIMIT_MM, PATH_TOL_MM, TORSO_JOINTS, TORSO_ROLL_DEG,
                      torso_in_limits, validate)
 from vr_home import load_home, resolve_home
-from vr_plan import interpolate_tcp
-from wrist_guard import WristBlocked, WristGuard
 
 # fairino_ik as configured upstream: Home posture task, its default damping,
 # and enough iterations for the null-space pull to settle.
@@ -386,51 +384,27 @@ class FairinoQPIK:
         _assert_fk(world, rigid_transform(reported, 1e-6), side)
         return target, tcp, world
 
-    def _entry(self, kin, side, goals, result, q, world_from_dh, hw, guard, fk):
+    def _entry(self, kin, side, goal, result, q, world_from_dh, fk):
         arm = ARM_SLICE[side]
-        ref = q[arm].tolist()
-        measured, velocity = hw['position'][arm], hw['velocity'][arm]
-        goal = goals[side]
-        origin = world_from_dh @ fk.tcp(side, q[arm])
-        before = matrix_error(goal, origin)
-        scale = guard.approach_scale(ref, result['q'][arm].tolist())
-        for fraction in (1., .5, .25, .125, .0625, .03125, 0.):
-            amount = scale*fraction
-            if amount == 0.:
-                candidate, reported = q[arm], self.solver.forward(side, q)
-                status = 'wrist_hold'
-            else:
-                trial = result
-                if amount != 1.:
-                    limited = {**goals, side: interpolate_tcp(origin, goal, amount)}
-                    trial = self._solve_arms(self._all_goals(limited, q), q, self._dt)
-                candidate, reported = trial['q'][arm], trial['tcp'][side]
-                status = trial['status']
-            target, tcp, world = self._verified(kin, side, candidate, reported, world_from_dh, fk)
-            try:
-                guard.arm_segment(ref, target, velocity)
-                guard.arm_segment(measured, target, velocity)
-            except WristBlocked:
-                continue
-            err = matrix_error(goal, world)
-            if _worse_than(err, before):
-                raise ValueError(f'{side} 手臂解增大了固定躯干下的完整目标误差')
-            return dict(reference=ref, target=target, tcp=tcp.ravel().tolist(), wrist_scale=amount,
-                        teleop_tcp=(WORLD_FROM_V[side].T @ world).ravel().tolist(),
-                        native_ik=dict(backend='fairino_qp', status=status,
-                                       success=err[0] <= POSITION_MM and err[1] <= ORIENTATION_DEG,
-                                       position_error_mm=err[0],
-                                       orientation_error_deg=err[1], requested_tcp=goal.ravel().tolist()))
-        raise WristBlocked(f'{side} 腕部路径不通过，请松开 Grip 后向内收腕')
+        target, tcp, world = self._verified(kin, side, result['q'][arm], result['tcp'][side], world_from_dh, fk)
+        error = matrix_error(goal, world)
+        if _worse_than(error, matrix_error(goal, world_from_dh @ fk.tcp(side, q[arm]))):
+            raise ValueError(f'{side} 手臂解增大了固定躯干下的完整目标误差')
+        return dict(reference=q[arm].tolist(), target=target, tcp=tcp.ravel().tolist(),
+                    teleop_tcp=(WORLD_FROM_V[side].T @ world).ravel().tolist(),
+                    native_ik=dict(backend='fairino_qp', status=result['status'],
+                                   success=error[0] <= POSITION_MM and error[1] <= ORIENTATION_DEG,
+                                   position_error_mm=error[0], orientation_error_deg=error[1],
+                                   requested_tcp=goal.ravel().tolist()))
 
-    def request(self, kin, hardware, goals, sequence, stamp, references=None, guard=None):
+    def request(self, kin, hardware, goals, sequence, stamp, references=None):
         try:
-            return self._request(kin, hardware, goals, sequence, stamp, references, guard)
+            return self._request(kin, hardware, goals, sequence, stamp, references)
         except ValueError:
             self.reset()
             raise
 
-    def _request(self, kin, hardware, goals, sequence, stamp, references, guard):
+    def _request(self, kin, hardware, goals, sequence, stamp, references):
         if not isinstance(goals, dict) or not set(goals) <= set(ARMS):
             raise ValueError('Fairino QP 目标须为 left/right TCP')
         if not goals:
@@ -442,9 +416,6 @@ class FairinoQPIK:
             raise ValueError('Fairino QP 需要当前二十轴反馈')
         if self._validated_tools(kin.tools) != self.tools:
             raise ValueError('Fairino QP TCP 配置不一致')
-        guard = WristGuard() if guard is None else guard
-        if not self.demo_only and not guard.enabled:
-            raise ValueError('Fairino QP 实机腕部联合限位保护必须保持开启')
         hw = {key: finite_vector(hardware.get(key), 20, key)
               for key in ('position', 'command_position', 'velocity')}
         q = np.array(hw['command_position'], dtype=float)
@@ -473,7 +444,6 @@ class FairinoQPIK:
         # The adapter validates these world poses at the stricter 1e-8
         # tolerance. A fixed proper rotation preserves rigidity and the bottom row.
         goals = {s: WORLD_FROM_V[s] @ np.asarray(value, dtype=float) for s, value in goals.items()}
-        self._dt = dt
         arms = self._solve_arms(self._all_goals(goals, q), q, dt)
         fk = _CycleFK(self)
         desired = self._direction(coords, q, arms, goals, fk) if dt else np.zeros(3)
@@ -489,7 +459,7 @@ class FairinoQPIK:
             arms = self._solve_arms(self._all_goals(goals, new_q), new_q, dt)
         world = fk.world(new_q)
         _assert_fk(world, rigid_transform(self.solver.body_frame(new_q), 1e-6), '躯干')
-        entries = {s: self._entry(kin, s, goals, arms, new_q, world @ self.body_from_dh[s], hw, guard, fk)
+        entries = {s: self._entry(kin, s, goals[s], arms, new_q, world @ self.body_from_dh[s], fk)
                    for s in goals}
         final_q = new_q.copy()
         for s, entry in entries.items():
@@ -497,8 +467,7 @@ class FairinoQPIK:
         if np.array_equal(final_q[:14], arms['q'][:14]):
             clear = arms['collision_free']
         else:
-            # Recheck the actual combination after a wrist retreat or discarded
-            # free-arm solution. A collision-recovery motion cannot certify its seed.
+            # An inactive arm retains its command even when both arms were solved.
             hold = self.solver.solve_arms(self._all_goals({}, final_q), final_q, max_iterations=1)
             clear = hold['collision_free'] and np.array_equal(hold['q'], final_q)
         if not clear:

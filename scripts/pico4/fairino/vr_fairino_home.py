@@ -1,5 +1,7 @@
 """Cancellable arm Home followed by a return along the session's fixed-pivot path."""
+from functools import partial
 import math
+import runpy
 
 import numpy as np
 
@@ -7,7 +9,9 @@ from vr_fairino_ik import (ARM_SLICE, AXES, RESTART_GAP, ROUNDING_RAD,
                            _assert_fk, _CycleFK)
 from tcp_core import finite_vector
 from tools.ik_experiments.fairino_qp_art7 import rigid_transform
+from tools.ik_experiments.setup_fairino_ik import extension_path
 from vr_home import HomeMotion
+from wrist_guard import PREDICTION_SECONDS
 
 MIN_DURATION_S = 2.
 # Fairino QP only. The shared home_pose.json (8 deg/s) still drives the other backends.
@@ -37,11 +41,12 @@ def return_duration(path, start, end):
 
 class FairinoHomeMotion:
     """Same streaming interface as HomeMotion. The caller handles Grip and pause."""
-    def __init__(self, home, hw, now, guard, backend):
-        if not backend.demo_only and not guard.enabled:
-            raise ValueError('Fairino QP 实机腕部联合限位保护必须保持开启')
-        self.backend, self.guard = backend, guard
-        self.arms = HomeMotion(dict(home, max_joint_speed_deg_s=ARM_HOME_SPEED_DEG_S), hw, now, guard)
+    def __init__(self, home, hw, now, backend):
+        self.backend = backend
+        monitor = runpy.run_path(str(extension_path().with_name('wrist_motion.py')))
+        self.check_segment = partial(monitor['check_arm_segment'], prediction_seconds=PREDICTION_SECONDS)
+        self.arms = HomeMotion(dict(home, max_joint_speed_deg_s=ARM_HOME_SPEED_DEG_S), hw, now,
+                               check_segment=self.check_segment)
         self.last_sample = now
         self.final_sent = False
 
@@ -121,8 +126,8 @@ class FairinoHomeMotion:
         for side, arm in ARM_SLICE.items():
             target, tcp, _ = backend._verified(kin, side, q[arm], hold['tcp'][side],
                                                 world @ backend.body_from_dh[side], fk)
-            self.guard.arm_segment(target, target, hw['velocity'][arm])
-            self.guard.arm_segment(hw['position'][arm], target, hw['velocity'][arm])
+            self.check_segment(target, target, hw['velocity'][arm])
+            self.check_segment(hw['position'][arm], target, hw['velocity'][arm])
             entries[side] = dict(reference=target[:], target=target, tcp=tcp.ravel().tolist())
         packet = backend.checked_packet(hw, entries, q, sequence, stamp, source='home')
         self.last_sample, self.last_target, self.final_sent = now, q[AXES], u >= 1.

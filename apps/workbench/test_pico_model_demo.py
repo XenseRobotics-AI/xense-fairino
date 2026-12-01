@@ -123,10 +123,10 @@ class ModelDemoPanelTests(unittest.TestCase):
         self.assertEqual(args[args.index('--ik-backend')+1], 'fairino_qp')
         self.assertNotIn('--body-lift', args)
         self.credentials.assert_not_called()
-        for guard, text in ((True, '腕部联合限位检查'), (False, '联合限位关闭')):
-            self.frame(sample_state(ik_backend='fairino_qp', wrist_guard_enabled=guard))
-            self.assertIn('Fairino QP IK（手臂+躯干）', self.panel.status.get_text())
-            self.assertIn(text, self.panel.status.get_text())
+        self.assertTrue(self.panel.wrist_controls.toggle.get_active())
+        self.assertFalse(self.panel.wrist_controls.toggle.get_sensitive())
+        self.frame(sample_state(ik_backend='fairino_qp'))
+        self.assertIn('原生腕部联合限位', self.panel.status.get_text())
         self.process.poll = lambda: 0
         self.panel.events.put(('demo_exit', 0))
         self.panel.tick()

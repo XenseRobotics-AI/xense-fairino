@@ -4,8 +4,8 @@
 This is an ideal position model, not a dynamics/latency/collision simulator:
 accepted joint targets become model positions directly. The local vendor IK,
 the constrained numerical IK, TRON2 QP or Fairino whole-body QP can be selected before
-starting; all share the same input mapping. A deliberate demo-only switch can remove the wrist envelope
-(using box-constrained IK for the native backend); physical control is separate.
+starting. Fairino QP always applies its native wrist constraint. The other demo
+backends support an optional wrist guard.
 """
 import argparse
 import json
@@ -49,14 +49,18 @@ class ModelKinematics:
         return multiply(tcp_forward_matrix(q), for_arm(self.tools, side)), 0.
 
 
-def wrist_state(q):
+def wrist_state(q, *, legacy_envelope=True):
     collision, violation, clearance = {}, {}, {}
     for side, joints in ARMS.items():
         pair = [q[j-1] for j in joints[-2:]]
         collision[side] = wrist_intersects(side, *pair)
+        if not legacy_envelope:
+            continue
         protected = WristGuard.clearance(pair)
         violation[side] = protected < -1e-9
         clearance[side] = protected if math.isfinite(protected) else None
+    if not legacy_envelope:
+        return dict(wrist_collision=collision)
     return dict(wrist_collision=collision, wrist_guard_violation=violation,
                 wrist_clearance_deg=clearance)
 
@@ -97,7 +101,7 @@ class DemoEngine:
             else:
                 self.native = NativeIK(self.kin.tools)
         self.unconstrained = None
-        self.guard = WristGuard(wrist_guard)
+        self.guard = None if ik_backend == 'fairino_qp' else WristGuard(wrist_guard)
         self.clutches = {side: NativeClutch(side, mode, rotation_mapping(mode, rotation_mode)) for side in ARMS}
         if ik_backend == 'fairino_qp':
             from vr_fairino_input import FairinoInput
@@ -178,6 +182,9 @@ class DemoEngine:
                 self.hold('准备模型 Home；请松开两侧 Grip', reset_joysticks=self.ik_backend != 'fairino_qp')
                 self.home_pending = True
         elif command in ('guard_on', 'guard_off'):
+            if self.ik_backend == 'fairino_qp':
+                self.message = 'Fairino QP 求解器内置腕部联合限位'
+                return
             enabled = command == 'guard_on'
             if enabled and any(wrist_state(self.q)['wrist_guard_violation'].values()):
                 self.hold('当前模型腕部超出保护范围；保持关闭，先回 Home 后再开启')
@@ -258,7 +265,7 @@ class DemoEngine:
                 if self.home_pending and self.released(frame):
                     if self.ik_backend == 'fairino_qp':
                         from vr_fairino_home import FairinoHomeMotion
-                        self.home_motion = FairinoHomeMotion(self.home, hw, now, self.guard, self.native)
+                        self.home_motion = FairinoHomeMotion(self.home, hw, now, self.native)
                     else:
                         self.home_motion = HomeMotion(self.home, hw, now, self.guard)
                     self.home_pending = False
@@ -294,6 +301,8 @@ class DemoEngine:
                     packet = vendor_request(self.kin, hw, goals, self.sequence, now,
                                             self.cartesian.references, self.guard)
                     validate(hw, packet, now, self.kin.tools)
+                elif self.ik_backend == 'fairino_qp':
+                    packet = self.native.request(self.kin, hw, goals, self.sequence, now, self.cartesian.references)
                 else:
                     solver = self.native
                     if self.ik_backend == 'native' and not self.guard.enabled:
@@ -330,6 +339,7 @@ class DemoEngine:
     def snapshot(self, now, frame=None):
         phase = ('已停止' if self.stopped else '回 Home' if self.home_motion is not None else
                  '等待 Home' if self.home_pending else '暂停' if self.paused else '就绪')
+        guard_enabled = self.guard is None or self.guard.enabled
         return dict(demo=True, hardware=self.hardware(), grippers=self.grippers.copy() if self.trigger else {},
                     dxhand=self.dxhand, phase=phase, message=self.message, paused=self.paused, sensitivity=self.sensitivity,
                     mode=self.mode, ik_requested_backend=self.ik_backend,
@@ -342,8 +352,8 @@ class DemoEngine:
                     body_lift_preset=self.lift.snapshot(now) if self.lift else None,
                     heading_calibrated=self.heading_yaw is not None, heading_yaw_deg=self.heading_yaw,
                     heading_message='未校准' if self.heading_yaw is None else f'已校准 {self.heading_yaw:+.1f}°',
-                    wrist_guard_enabled=self.guard.enabled, wrist_guard=dict(enabled=self.guard.enabled),
-                    **wrist_state(self.q))
+                    wrist_guard_enabled=guard_enabled, wrist_guard=dict(enabled=guard_enabled),
+                    **wrist_state(self.q, legacy_envelope=self.ik_backend != 'fairino_qp'))
 
 
 class DemoCommands:

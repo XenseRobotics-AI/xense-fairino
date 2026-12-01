@@ -47,7 +47,7 @@ GUARDED_NAMES = {'native': '联合限位 IK', 'tron2': 'TRON2 QP IK', 'fairino_q
 GUARDED_IK_BACKENDS = tuple(GUARDED_NAMES)
 IK_LABELS = {'native': '联合限位 IK · 完整 TCP 目标直接求解', 'vendor': '原厂 IK',
              'tron2': 'TRON2 QP IK · ART7 模型 · 外层腕部路径保护',
-             'fairino_qp': 'Fairino QP IK · 双臂与躯干 · 外层腕部路径保护'}
+             'fairino_qp': 'Fairino QP IK · 双臂与躯干 · 原生腕部联合限位'}
 
 
 def remote_command(args):
@@ -58,6 +58,10 @@ def remote_command(args):
     bundle['body_core'] = (SHARED/'body_control/body_core.py').read_text()
     bundle['vr_lift'] = (HERE/'vr_lift.py').read_text()
     bundle['vr_lift_presets'] = (HERE/'vr_lift_presets.py').read_text()
+    deploy_monitor = getattr(args, 'ik_backend', None) == 'fairino_qp' and args.execute
+    if deploy_monitor:
+        from tools.ik_experiments.setup_fairino_ik import extension_path
+        bundle['fairino_wrist_motion'] = extension_path().with_name('wrist_motion.py').read_text()
     encoded = base64.b64encode(zlib.compress(json.dumps(bundle).encode())).decode()
     argv = ["vr_robot.py", *Timing.from_args(args).argv()]
     if getattr(args, 'no_held_speed_check', False):
@@ -78,9 +82,14 @@ def remote_command(args):
     elif getattr(args, 'body_lift', False):
         config = json.loads((SHARED/'body_control/body_config.json').read_text())
         argv.extend(['--body-lift', '--body-config-json', json.dumps(config)])
+    modules = ('wrist_guard', 'probe_core', 'robot_probe', 'tcp_core', 'tool_frames', 'tcp_frames',
+               'tcp_jog', 'tcp_robot', 'body_core', 'vr_lift', 'vr_lift_presets', 'vr_timing', 'rd53',
+               'vr_core', 'vr_link_check')
+    if deploy_monitor:
+        modules += ('fairino_wrist_motion',)
     loader = ("import base64,zlib,json,sys,types;"
         f"bundle=json.loads(zlib.decompress(base64.b64decode({encoded!r})));\n"
-        "for name in ('wrist_guard','probe_core','robot_probe','tcp_core','tool_frames','tcp_frames','tcp_jog','tcp_robot','body_core','vr_lift','vr_lift_presets','vr_timing','rd53','vr_core','vr_link_check'):\n"
+        f"for name in {modules!r}:\n"
         " m=types.ModuleType(name);sys.modules[name]=m;exec(compile(bundle[name],name+'.py','exec'),m.__dict__)\n"
         f"sys.argv={argv!r}\n"
         "exec(compile(bundle['vr_robot'],'vr_robot.py','exec'),{'__name__':'__main__'})")
@@ -479,7 +488,7 @@ def operate(args, kin, stream, connection):
                         if ((automatic or all(frame[s]["grip"] <= .3 for s in ARMS))
                                 and max(abs(v) for v in hw["velocity"]) < .005):
                             if whole_body:
-                                home_motion = FairinoHomeMotion(home, hw, now, connection.wrist.guard(), planner)
+                                home_motion = FairinoHomeMotion(home, hw, now, planner)
                                 duration = home_motion.arms.duration
                             else:
                                 home_motion = HomeMotion(home, hw, now, connection.wrist.guard())
@@ -537,8 +546,9 @@ def operate(args, kin, stream, connection):
                             last_input_stop = None
                             sequence += 1
                             ik_started = time.monotonic()
-                            outgoing = plan_request(kin, hw, goals, sequence, status["stamp"],
-                                                    cartesian.references, connection.wrist.guard())
+                            args_plan = (kin, hw, goals, sequence, status["stamp"], cartesian.references)
+                            outgoing = (plan_request(*args_plan) if whole_body else
+                                        plan_request(*args_plan, connection.wrist.guard()))
                             ik_ms = 1000*(time.monotonic()-ik_started)
                             if whole_body:
                                 validate(hw, outgoing, status["stamp"], tools, planner.body)

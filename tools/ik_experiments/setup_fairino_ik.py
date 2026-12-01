@@ -19,7 +19,7 @@ WHEELS = ('pin==4.1.0', 'eiquadprog==1.3.2', 'pybind11==3.0.1', 'cmeel-boost==1.
 
 def build_dir():
     digest = hashlib.sha256(sysconfig.get_config_var('SOABI').encode())
-    for path in sorted([VENDOR / 'CMakeLists.txt', Path(__file__), *VENDOR.glob('cpp/**/*')]):
+    for path in sorted([VENDOR / 'CMakeLists.txt', *VENDOR.glob('src/fairino_ik/*.py'), Path(__file__), *VENDOR.glob('cpp/**/*')]):
         if path.is_file():
             digest.update(path.name.encode())
             digest.update(path.read_bytes())

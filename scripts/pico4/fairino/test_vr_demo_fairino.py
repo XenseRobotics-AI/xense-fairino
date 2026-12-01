@@ -169,9 +169,12 @@ class DemoFlowTests(unittest.TestCase):
             np.testing.assert_array_equal(np.array(e.q)[AXES], original[AXES])
 
     @isolated
-    def test_freeze_a_and_disabled_guard_with_real_demo_backend(self):
+    def test_freeze_a_keeps_native_wrist_limits_with_legacy_guard_disabled(self):
         e = DemoEngine(ik_backend='fairino_qp', freeze_buttons=True, wrist_guard=False)
-        e.step(frame(1.), 1.)
+        e.command('guard_off')
+        state = e.step(frame(1.), 1.)
+        self.assertTrue(state['wrist_guard_enabled'])
+        self.assertNotIn('wrist_clearance_deg', state)
         f = frame(1.01, right=hand(grip=1.))
         f['right']['primary'] = True
         with patch.object(e, '_apply', wraps=e._apply) as apply:

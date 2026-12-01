@@ -1,17 +1,21 @@
 """Exercise the real whole-body client and receiver with in-memory input, ROS I/O and clock."""
 import ast
+import base64
 import contextlib
 import copy
 import io
 import json
 import math
+import types
 from pathlib import Path
 import queue
 import shlex
+import sys
 import tempfile
 import threading
 from types import SimpleNamespace as NS
 import unittest
+import zlib
 from unittest.mock import patch
 
 import paths
@@ -44,13 +48,16 @@ def initial_state(body):
     return result
 
 
-def worker_args(backend):
-    args = NS(execute=True, body_lift=False, ik_backend=backend, no_wrist_guard=False,
-              command_hz=None, receiver_hz=None)
+def worker_loader(backend, execute):
+    args = NS(execute=execute, prepare_check=False, body_lift=False, ik_backend=backend,
+              no_wrist_guard=False, command_hz=None, receiver_hz=None)
     vr_client.configure_ik(args)
     setup = shlex.split(vr_client.remote_command(args))[2]
-    loader = shlex.split(setup.split('exec python3 -u -c ', 1)[1])[0]
-    return next(ast.literal_eval(node.value) for node in ast.parse(loader).body
+    return ast.parse(shlex.split(setup.split('exec python3 -u -c ', 1)[1])[0])
+
+
+def worker_args(backend):
+    return next(ast.literal_eval(node.value) for node in worker_loader(backend, execute=False).body
                 if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == 'sys.argv')
 
 
@@ -110,7 +117,16 @@ def receiver(initial, requests, body, *, proof=None, speed=None, body_lift=False
     p.prepare, p.pump, p.pump_input = prepare, feedback, read
     p.node = NS(create_publisher=lambda *_: NS(publish=publish, get_subscription_count=lambda: 1))
     stubs = dict(STUBS, JointTrajectory=lambda: NS(points=[], joint_names=[]))
-    with patch.dict(rp.__dict__, stubs), patch('vr_robot.time.monotonic', lambda: clock[0]):
+    modules = {}
+    if body is not None:
+        monitor = types.ModuleType('fairino_wrist_motion')
+        loader = worker_loader('fairino_qp', execute=True)
+        encoded = next(node.args[0].value for node in ast.walk(loader) if isinstance(node, ast.Call)
+                       and ast.unparse(node.func) == 'base64.b64decode')
+        bundle = json.loads(zlib.decompress(base64.b64decode(encoded)))
+        exec(bundle[monitor.__name__], monitor.__dict__)
+        modules['fairino_wrist_motion'] = monitor
+    with patch.dict(sys.modules, modules), patch.dict(rp.__dict__, stubs), patch('vr_robot.time.monotonic', lambda: clock[0]):
         try:
             p.run()
         except ReplayEnded:
@@ -217,8 +233,9 @@ class WholeBodyTests(unittest.TestCase):
     def test_client_follow_release_A_and_home_through_receiver(self):
         initial = initial_state(load_config(live=True))
         kin = VendorKinematics()
-        requests, proof = client_sequence(kin, initial)
-        p, output = receiver(initial, requests, load_config(live=True), proof=proof)
+        with patch('wrist_guard.WristGuard.clearance', side_effect=AssertionError('legacy wrist lookup')):
+            requests, proof = client_sequence(kin, initial)
+            p, output = receiver(initial, requests, load_config(live=True), proof=proof)
         rejects = [e['jog_rejected'] for e in p.events if 'jog_rejected' in e]
         self.assertEqual(rejects, [])
         self.assertEqual(p.accepted_rate.total, sum(r is not None for r in requests))

@@ -382,11 +382,12 @@ class TeleopPanel(Gtk.Box):
         return (self.session_ik_backend or self.ik_backend.get_active_id()) == 'native'
 
     def required_wrist_message(self):
+        backend = self.session_ik_backend or self.ik_backend.get_active_id()
+        if backend == 'fairino_qp':
+            return 'Fairino QP IK 在求解中约束腕部'
         if self.model_demo_selected():
             return None
-        backend = self.session_ik_backend or self.ik_backend.get_active_id()
-        return {'native': NATIVE_GUARD_MESSAGE, 'tron2': TRON_GUARD_MESSAGE,
-                'fairino_qp': 'Fairino QP IK 实机要求腕部联合限位及路径检查开启，不能关闭'}.get(backend)
+        return {'native': NATIVE_GUARD_MESSAGE, 'tron2': TRON_GUARD_MESSAGE}.get(backend)
 
     def update_wrist_option(self):
         required = self.required_wrist_message()
@@ -407,8 +408,8 @@ class TeleopPanel(Gtk.Box):
             finally:
                 self.updating_wrist = False
         self.wrist_controls.toggle.set_sensitive(not self.closed and not required)
-        self.wrist_controls.toggle.set_label('腕部联合限位 · 模型 Demo 可启用 / 停用' if self.model_demo_selected()
-                                            else '腕部联合限位 · 当前 IK 要求开启' if required
+        self.wrist_controls.toggle.set_label('腕部联合限位 · 当前 IK 要求开启' if required
+                                            else '腕部联合限位 · 模型 Demo 可启用 / 停用' if self.model_demo_selected()
                                             else '腕部联合限位 · 运行中可启用 / 停用')
 
     def ik_changed(self, *_):
@@ -682,9 +683,10 @@ class TeleopPanel(Gtk.Box):
             ik_name = '联合限位 IK'
         elif backend == 'demo_joint_box_only':
             ik_name = '本地数值 IK（联合限位关闭）'
-        elif backend in ('tron2', 'fairino_qp'):
-            name = 'TRON2 QP IK' if backend == 'tron2' else DEMO_IK_BACKENDS[backend]
-            ik_name = name + (' + 腕部联合限位检查' if enabled is True else
+        elif backend == 'fairino_qp':
+            ik_name = DEMO_IK_BACKENDS[backend] + ' · 原生腕部联合限位'
+        elif backend == 'tron2':
+            ik_name = 'TRON2 QP IK' + (' + 腕部联合限位检查' if enabled is True else
                               '（联合限位关闭）' if enabled is False else '（联合限位状态未报告）')
         else:
             ik_name = '未报告'

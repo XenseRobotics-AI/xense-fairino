@@ -1,4 +1,5 @@
 """One remote 20-axis owner; complete verified joint-position targets."""
+from functools import partial
 import argparse
 import fcntl
 import json
@@ -8,6 +9,7 @@ import sys
 import threading
 import time
 import robot_probe as rp
+from wrist_guard import PREDICTION_SECONDS
 from tcp_robot import TCPProbe, load_ros
 from tcp_jog import LEASE
 from vr_core import validate, direct_positions, KIND, LIFT_MODE, TORSO_JOINTS, require_robot_request
@@ -305,6 +307,9 @@ class VRProbe(TCPProbe):
         self.prepare()
         if self.args.check or self.args.prepare_check:
             return
+        if getattr(self, 'body', None) is not None:
+            from fairino_wrist_motion import check_arm_segment
+            check_fairino_motion = partial(check_arm_segment, prediction_seconds=PREDICTION_SECONDS)
         self.publisher = self.node.create_publisher(rp.JointTrajectory,
             f"/{rp.CONTROLLER}/joint_trajectory", 1)
         deadline = time.monotonic()+3
@@ -397,14 +402,15 @@ class VRProbe(TCPProbe):
                         limit = math.radians(rate*dt + TORSO_COMMAND_SLOP_DEG)
                         if any(abs(angle-current[j-1]) > limit for j, angle in zip(TORSO_JOINTS, torso['target'])):
                             raise ValueError('躯干目标超过接收端指令速率限制')
+                    check_motion = check_fairino_motion if body is not None else self.wrist.guard.arm_segment
                     for side, target in targets.items():
                         offset = 0 if side == "left" else 7
-                        self.wrist.guard.arm_segment(
+                        check_motion(
                             current[offset:offset+7], target, self.hw["velocity"][offset:offset+7],
                             label="左腕 J6/J7" if side == "left" else "右腕 J13/J14")
                         # Actual feedback is checked separately from the previous
                         # command. A stale reference cannot hide a wrist crossing.
-                        self.wrist.guard.arm_segment(
+                        check_motion(
                             self.hw["position"][offset:offset+7], target,
                             self.hw["velocity"][offset:offset+7])
                     accepted = request

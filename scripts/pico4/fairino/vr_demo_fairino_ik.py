@@ -1,4 +1,4 @@
-"""Whole-body QP for the local model, including its optional wrist guard."""
+"""Whole-body QP for the local model, using the native wrist constraints."""
 from vr_fairino_ik import FairinoQPIK
 
 

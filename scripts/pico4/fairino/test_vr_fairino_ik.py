@@ -72,20 +72,14 @@ class NativeTests(unittest.TestCase):
                 (.2, ('left', 'right'), 'b27e97b0931bdc2b7a83564b3f1d95ed9e18e18acd25542b99778974d08ca7ae'),
                 (300., ('left', 'right'), '84b8c16030f7e058638486aac2a50e46e661d4102dfc8517786b6dd900f30ff3'),
                 (2500., ('left',), 'd3659fce79d08bd2a3cf8e1ebeb9727adfcd9ffb8b9772d893c337a8c4841d2c'),
-                (1., ('right',), '3822bdef238524ee10d6fbe417e6633fb8e9d5cb10b93e467eb1245ac5621aff')):
+                (1., ('right',), 'f2a2d1702acf413a713ab1d5c1f3c5f60e4ce8f72b999aa3c71c182b1facbe8d')):
             goals = {s: self.goals[s].copy() for s in sides}
             for side, goal in goals.items():
                 goal[:3, 3] += WORLD_FROM_V[side][:3, :3].T @ [offset, 0., -offset]
             digest = hashlib.sha256()
             for i in range(12):
                 self.t += .3 if i == 8 else 1/450
-                if sides == ('right',):
-                    guard = WristGuard()
-                    with patch.object(guard, 'approach_scale', return_value=.5):
-                        packet = self.send(goals, guard=guard)
-                    self.assertLessEqual(packet['arms']['right']['wrist_scale'], .5)
-                else:
-                    packet = self.send(goals)
+                packet = self.send(goals)
                 self.assertEqual(tuple(packet['arms']), sides)
                 digest.update(bytes([len(sides)]))
                 next_q = self.hw['command_position'][:]
@@ -160,25 +154,22 @@ class NativeTests(unittest.TestCase):
             self.send(goals)
 
     @native_case
-    def test_guard_paths_scaled_rebase_and_demo_only(self):
-        with self.assertRaisesRegex(ValueError,'腕部联合限位'):
-            self.send(guard=WristGuard(False))
+    def test_publishes_native_target_and_preserves_goal_without_console_wrist_guard(self):
         self.ik.demo_only = True
-        self.assertTrue(self.send(guard=WristGuard(False))['demo_only'])
-        self.ik.demo_only = False
-        guard = WristGuard()
-        self.hw['position'][0] += .001
-        self.hw['velocity'][5] = .03
         goal = self.goals['left'].copy()
         goal[:3,3] += [.2,.3,.1]
-        with patch.object(guard,'approach_scale',return_value=.5), patch.object(
-                guard,'arm_segment',wraps=guard.arm_segment) as check:
-            packet = self.send({'left':goal},guard=guard)
-        self.assertEqual(check.call_count,2)
-        self.assertEqual(check.call_args_list[0].args[0],self.q[:7].tolist())
-        self.assertEqual(check.call_args_list[1].args[0],self.hw['position'][:7])
-        self.assertEqual(check.call_args_list[1].args[2],self.hw['velocity'][:7])
-        self.assertEqual(packet['arms']['left']['wrist_scale'],.5)
+        solved = []
+        solve = self.ik._solve_arms
+        def record(*args):
+            result = solve(*args)
+            solved.append(result)
+            return result
+        with patch.object(self.ik, '_solve_arms', side_effect=record), patch.object(
+                WristGuard, 'clearance', side_effect=AssertionError('unexpected legacy wrist lookup')):
+            packet = self.send({'left': goal})
+        self.assertTrue(packet['demo_only'])
+        self.assertEqual(len(solved), 1)
+        np.testing.assert_array_equal(packet['arms']['left']['target'], solved[0]['q'][:7])
         hands = {s:s for s in WORLD_FROM_V}
         clutches = {s:Clutch(s) for s in hands}
         inp = FairinoInput(clutches,self.ik,delay_ms=0.)
@@ -192,7 +183,7 @@ class NativeTests(unittest.TestCase):
         delta = WORLD_FROM_V['left'] @ (moved['left']-anchored['left'])
         np.testing.assert_allclose(delta[:3,3],[10.,0.,0.],atol=1e-9)
         inp.accepted_plan(packet,frame,hands)
-        expected = np.array(packet['arms']['left']['teleop_tcp']).reshape(4,4)
+        expected = moved['left']  # Holding the controller retains the complete Cartesian goal.
         rebased = inp.goals(frame,self.hw,self.kin,hands,1.,False,self.t+.02)
         np.testing.assert_allclose(rebased['left'],expected,atol=1e-9)
         frame['left']['grip'] = 0.

@@ -102,7 +102,7 @@ class HomeTests(unittest.TestCase):
         for create_path in (False, True):
             if create_path:
                 e.native.path = BodyPath(e.body_model, e.q)
-            motion = FairinoHomeMotion(e.home, e.hardware(), 1., e.guard, e.native)
+            motion = FairinoHomeMotion(e.home, e.hardware(), 1., e.native)
             for i in range(100):
                 now = 1.+i*.1
                 if motion.complete(e.hardware(), now):

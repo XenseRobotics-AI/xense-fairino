@@ -195,6 +195,7 @@ def _native_target(values, inverse):
 @lru_cache(maxsize=64)
 def _options(api, locked, iterations, arms_first, damping, posture=None, velocity=None):
     options = api.Options()
+    options.wrist_limits = True  # The checked RD53 URDF has additional fixed TCP frames.
     options.head_position = 0.
     options.position_tolerance = POSITION_MM / 1000.
     options.orientation_tolerance = math.radians(ORIENTATION_DEG)
