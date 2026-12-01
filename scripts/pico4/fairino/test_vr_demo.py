@@ -254,7 +254,7 @@ class DemoTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'remain enabled'):
             NativeIK().request(engine.kin, engine.hardware(), {'left': goal}, 1, 30., guard=WristGuard(False))
 
-    def test_wrist_display_distinguishes_protection_margin_from_raw_envelope(self):
+    def test_wrist_display_distinguishes_protection_margin_from_mesh_contact(self):
         engine = self.engine()
         engine.q[5:7] = [math.radians(69.), 0.]
         state = wrist_state(engine.q)
@@ -262,6 +262,24 @@ class DemoTests(unittest.TestCase):
         self.assertFalse(state['wrist_collision']['left'])
         engine.q[6] = math.radians(50.)
         self.assertTrue(wrist_state(engine.q)['wrist_collision']['left'])
+
+    def test_snapshot_reports_rd53_mesh_contacts_for_each_wrist(self):
+        engine = self.engine(wrist_guard=False)
+        # At +5.1/+75 the old symmetric table flags both wrists but both meshes clear.
+        # At +52/+40.3 the left shell touches and the right still has a gap.
+        for angles, expected in (
+                ((5.1, 75., 5.1, 75.), (False, False)),
+                ((52., 40.3, 52., 40.3), (True, False)),
+                ((52., 0., 52., 50.), (False, True)),
+                ((52., 50., 52., 50.), (True, True)),
+                ((0., 50., 0., 50.), (False, False))):
+            with self.subTest(angles=angles):
+                engine.q[5:7] = list(map(math.radians, angles[:2]))
+                engine.q[12:14] = list(map(math.radians, angles[2:]))
+                state = engine.snapshot(10.)
+                self.assertEqual(state['wrist_collision'], dict(zip(('left', 'right'), expected)))
+                if angles[0] == 5.1:
+                    self.assertEqual(state['wrist_guard_violation'], {'left': True, 'right': True})
 
     def test_complete_input_engine_json_path_can_enter_and_leave_wrist_collision(self):
         engine = self.engine(mode='first_person', sensitivity=1., wrist_guard=False)

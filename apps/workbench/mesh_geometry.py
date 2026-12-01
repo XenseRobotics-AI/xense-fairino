@@ -28,7 +28,7 @@ class Visual:
     jaw_close_angle: float = 0.
 
 
-def stl_vertices(data):
+def stl_triangles(data):
     if len(data) < 84:
         raise ValueError('STL 数据不完整')
     count, = struct.unpack_from('<I', data, 80)
@@ -38,6 +38,11 @@ def stl_vertices(data):
     triangles = np.frombuffer(data, dtype=dtype, offset=84)['points'].copy()
     if not np.isfinite(triangles).all():
         raise ValueError('外观网格含无效坐标')
+    return triangles
+
+
+def stl_vertices(data):
+    triangles = stl_triangles(data)
     normals = np.cross(triangles[:, 1]-triangles[:, 0], triangles[:, 2]-triangles[:, 0])
     lengths = np.linalg.norm(normals, axis=1)
     keep = lengths > 1e-12

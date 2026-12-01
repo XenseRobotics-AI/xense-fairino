@@ -93,6 +93,10 @@ def _check_process():
     for path in set(_mapped_libraries()):
         if ('tron2_ik' in path.parts or 'tron2-ik' in path.parts) and '.so' in path.name:
             raise RuntimeError(f'tron2_ik native library already loaded: {path}')
+        # The demo's python-fcl wheel links its private, renamed OctoMap DSOs.
+        # Pinocchio loads liboctomap.so / liboctomath.so from its own prefix.
+        if path.parent.name == 'python_fcl.libs' and path.name.startswith(('liboctomap-', 'liboctomath-')):
+            continue
         if path.name.startswith(('libpinocchio', 'liburdfdom', 'libboost_', 'libcoal',
                                  'libassimp', 'libocto', 'libqhull', 'libtinyxml2',
                                  'libconsole_bridge')) and not path.is_relative_to(PREFIX):

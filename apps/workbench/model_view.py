@@ -153,7 +153,7 @@ class ModelView(Gtk.Box):
                                + (' 工具 TCP 待核对。' if pending else ''))
 
     def visual_color(self, visual):
-        """Demo colors are stable even when input stops; red means wrist envelope only."""
+        """Demo red indicates contact between the forearm and distal wrist meshes."""
         color = visual.color[:3]
         if self.demo and not visual.tool_part and visual.link.startswith(('left_', 'right_')):
             side = WRIST_CENTER_LINKS.get(visual.link)
@@ -355,14 +355,14 @@ class ModelView(Gtk.Box):
             self.received_pose = False
             self.wrist_collision = {}
         self.demo = demo
-        if demo and wrist_collision is not None:
-            self.wrist_collision = dict(wrist_collision)
         self.gripper_fresh = set(grippers or {})
         self.gripper_positions.update(grippers or {})
         self.update_tool_note()
         self.fresh = hardware is not None and live_arms
         if self.fresh:
             self.positions = self.model.measured_positions(hardware, demo=demo)
+            if demo:
+                self.wrist_collision = dict(wrist_collision or {})
             if not self.received_pose:
                 self.received_pose = True
                 self.reset_camera()
@@ -373,7 +373,7 @@ class ModelView(Gtk.Box):
                          '模型 Demo · 已停止，保留姿态' if self.received_pose else '模型 Demo · 等待启动')
                 warning = [name for side, name in [('left', '左腕'), ('right', '右腕')]
                            if self.wrist_collision.get(side)]
-                title += '\n浅绿：演示双臂；红色腕部：联合限位干涉区（近似）'
+                title += '\n前臂壳与腕壳网格相交时，对应腕部显示红色'
                 if warning:
                     title += ' · '+ ' / '.join(warning)
                 self.title.set_text(title)

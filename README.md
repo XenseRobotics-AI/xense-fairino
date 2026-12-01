@@ -13,7 +13,7 @@ bash run.sh teleop --demo         # PICO 手柄控制台模型演示
 GTK_THEME=Adwaita bash run.sh console  # Gruvbox 显示异常时，用 Adwaita 启动工作台
 ```
 
-PICO 页新增「运行目标 → 控制台模型（Demo）」。启动 PICO 接收服务后，头显开启 Head / Controller / Send，点击「启动模型 Demo」即可控制右侧模型；无需机器人或 SSH 密码。默认面对面映射、灵敏度 0.25，双臂浅绿色。Demo 可以关闭腕部联合限位：模型允许进入联合限位定义的干涉区，相应腕心变红；退出干涉区恢复绿色。红色依据腕部限位模型，并非整机网格碰撞检测。使用说明见 [SLAM 与 PICO 模型演示](docs/SLAM与PICO模型演示.md)。
+PICO 页新增「运行目标 → 控制台模型（Demo）」。启动 PICO 接收服务后，头显开启 Head / Controller / Send，点击「启动模型 Demo」即可控制右侧模型；无需机器人或 SSH 密码。默认面对面映射、灵敏度 0.25，双臂浅绿色。每侧前臂壳与腕壳的 RD53 网格相交时，该侧腕部变红，分离后恢复浅绿色。腕部联合限位开关控制运动保护，开关两种状态都会显示网格相交结果。使用说明见 [SLAM 与 PICO 模型演示](docs/SLAM与PICO模型演示.md)。
 
 真机和 Demo 启动前均可选择「联合限位 IK」「原厂 IK」或「TRON2 QP IK」，运行中锁定，结束后可切换，默认仍为联合限位 IK。TRON2 使用原包 C++ QP 核心和当前 ART7 模型；首次安装见 [接入说明](docs/SLAM与PICO模型演示.md#tron2-qp-后端)。TRON2 真机强制开启外层腕部路径保护；Demo 可开关，关闭不替换算法。下方状态显示实际算法及保护状态。
 

@@ -312,7 +312,7 @@ class TeleopPanel(Gtk.Box):
         if model:
             self.wrist_controls.set_tooltip_text(
                 '模型中可关闭左腕 J6/J7、右腕 J13/J14 的联合限位。\n'
-                '红色腕部表示进入标定的前臂与腕壳干涉区（近似），不代表全身或环境碰撞检测。\n'
+                '前臂壳与腕壳的 RD53 网格相交时，对应腕部显示红色。\n'
                 '切换会暂停；重新启用前需回到保护范围内，可先回 Home。真机联合限位 IK / TRON2 始终开启保护。')
         else:
             self.wrist_controls.set_tooltip_text(self.robot_wrist_tooltip)
@@ -714,7 +714,7 @@ class TeleopPanel(Gtk.Box):
             finally:
                 self.updating_wrist = False
             self.wrist_controls.update({'message': '模型联合限位已启用' if enabled else
-                                       '模型联合限位已停用；进入标定干涉区时腕部显示红色'})
+                                       '模型联合限位已停用，腕壳网格相交时仍会标红'})
 
     def tick(self):
         while not self.events.empty():

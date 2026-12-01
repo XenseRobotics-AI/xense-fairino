@@ -27,6 +27,7 @@ from tool_frames import DEFAULT_CONFIG, for_arm, load_geometry, tool_config
 from vr_cartesian import CartesianInput
 from vr_controls import JoystickControls, sensitivity_step
 from vr_core import TORSO_JOINTS, validate
+from vr_demo_wrist import wrist_intersects
 from vr_heading import heading_alignment
 from vr_home import HOME_PRESETS, HomeMotion, load_home, resolve_home
 from vr_input import POSE_FRAMES, Stream, controller_sides, rotation_mapping
@@ -52,9 +53,8 @@ def wrist_state(q):
     collision, violation, clearance = {}, {}, {}
     for side, joints in ARMS.items():
         pair = [q[j-1] for j in joints[-2:]]
-        raw = WristGuard.clearance(pair, margin=0.)
+        collision[side] = wrist_intersects(side, *pair)
         protected = WristGuard.clearance(pair)
-        collision[side] = raw < -1e-9
         violation[side] = protected < -1e-9
         clearance[side] = protected if math.isfinite(protected) else None
     return dict(wrist_collision=collision, wrist_guard_violation=violation,
@@ -478,7 +478,9 @@ def main(argv=None):
             engine.command('stop')
             try:
                 emit(engine.snapshot(time.monotonic()))
-            except (BrokenPipeError, OSError):
+            except (OSError, ValueError, RuntimeError):
+                # Startup can fail while loading the meshes for the first snapshot.
+                # The original error was already reported above.
                 pass
         signal.signal(signal.SIGTERM, old_term)
 

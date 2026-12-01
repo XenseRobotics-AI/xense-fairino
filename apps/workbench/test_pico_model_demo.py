@@ -448,6 +448,14 @@ class ModelDemoColorTests(unittest.TestCase):
         self.assertEqual(view.positions, {})
         self.assertNotIn('模型 Demo', view.title.set_text.call_args.args[0])
 
+    def test_stale_frame_cannot_recolor_the_last_displayed_pose(self):
+        view = NS(demo=True, positions={}, gripper_positions={}, received_pose=True,
+                  model=Mock(), wrist_collision={}, update_tool_note=Mock(),
+                  render_error=None, title=Mock(), area=Mock())
+        ModelView.update(view, sample_state()['hardware'], demo=True, wrist_collision={'right': True})
+        ModelView.update(view, None, demo=True, wrist_collision={'left': True})
+        self.assertEqual(view.wrist_collision, {'right': True})
+
 
 if __name__ == '__main__':
     unittest.main()
