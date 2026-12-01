@@ -12,7 +12,7 @@ PICO 遥操可选 `fairino_qp`：用 `fairino_ik` 的 C++ QP 解双臂 14 轴 + 
 
 ## 依赖
 
-- 源码：`third_party/fairino_ik` 是 git submodule，指向 `git@github.com:XenseRobotics-AI/fairino_ik.git` 的 `feat/pinocchio-4.1.0` 分支，固定在 `09a5674`（`pin==4.1.0`、`eiquadprog==1.3.2`），**不修改上游源码**。上游无 LICENSE 文件，在 `THIRD_PARTY_NOTICES.md` 记录来源。克隆本仓后需 `git submodule update --init third_party/fairino_ik`。
+- `third_party/fairino_ik` 是 Git 子模块，**不修改上游源码**。最初集成时固定在 `feat/pinocchio-4.1.0` 分支的 `09a5674`（`pin==4.1.0`、`eiquadprog==1.3.2`）。克隆本仓后运行 `git submodule update --init third_party/fairino_ik` 获取当前固定版本。当前分支、提交和许可记录见[第三方资源与许可](../../THIRD_PARTY_NOTICES.md)。
 - 安装：参照 `tools/ik_experiments/setup_tron2_ik.py` 写 `setup_fairino_ik.py`，依赖与编译产物都放在独立缓存 `.local/fairino-ik/`，与 tron2 缓存分开，不向 PICO 环境 `pip install`。
 - 解释器与 PICO 相同（`.local/pico4/env/bin/python`，Py3.12，numpy 2.5.4）。C++ 扩展只用 `pybind11/stl.h`，不依赖 numpy ABI；运行时不 import Pinocchio 的 Python 绑定，仍用 PICO 环境的 numpy。上游 `pyproject.toml` 里的 `numpy==2.2.4` 对本集成不适用。
 - **两套 Pinocchio 不能同进程混用**：tron2 用 3.9.0 且以 `RTLD_GLOBAL` 预加载。`fairino_qp` 的加载器发现本进程已加载 `tron2_ik` 原生库时直接报错；需要原生库的 `fairino_qp` 测试在独立子进程里跑。扩展的共享库只能解析到 `.local/fairino-ik/`，不能解析到 `/opt/ros` 或 tron2 缓存。
