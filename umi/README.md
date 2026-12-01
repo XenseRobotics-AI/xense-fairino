@@ -4,8 +4,8 @@
 
 上游资料：
 
-- [官方从爪文档（v0.4.3）](https://xenserobotics-ai.github.io/XTac-UMI-G1-Docs/v0.4.3/follower/)
-- [官方 SDK 仓库（TacCap-Gripper）](https://github.com/XenseRobotics-AI/TacCap-Gripper)
+- [官方从爪文档（v0.4.3）](https://xenserobotics-ai.github.io/xtac-umi-g1-docs/v0.4.3/follower/)
+- [官方 SDK 仓库（TacCap-Gripper）](https://github.com/XenseRobotics-AI/taccap-gripper)
 
 ## 1. 连接与已验证环境
 

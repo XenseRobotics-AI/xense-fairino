@@ -1,5 +1,5 @@
 # Read-only XTac/TacCap MCU inspection for Windows PowerShell 5.1+.
-# Protocol source: XenseRobotics-AI/TacCap-Gripper, cpp/src/bus/frame.cpp
+# Protocol source: XenseRobotics-AI/taccap-gripper, cpp/src/bus/frame.cpp
 # and cpp/include/taccap/protocol/commands.hpp (official SDK).
 # Sends only GetVersion (02), GetSn (04), and GetDevType (06).
 # No scan/StopStream, motor, calibration, reset, or firmware-update commands.
