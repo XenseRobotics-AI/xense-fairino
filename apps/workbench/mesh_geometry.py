@@ -5,14 +5,15 @@ import json
 import math
 from pathlib import Path
 import struct
-import xml.etree.ElementTree as ET
 
 import numpy as np
 
-from .model import ROOT, URDF, SHA256, origin
+from .model import ROOT, URDF, origin
+from scripts.pico4.fairino.rd53 import URDF_SHA256, load_urdf
 from apps.fairino_tcp_probe.tool_frames import visual_mounts, flange_from_tip, load_geometry
 
-MESHES = ROOT / 'models/whole_body_meshes'
+MESHES = URDF.parent / 'meshes'
+MESH_MANIFEST = ROOT / 'models/rd53_meshes.json'
 
 
 @dataclass
@@ -45,25 +46,35 @@ def stl_vertices(data):
         (triangles, np.repeat(normals[:, None, :], 3, axis=1)), axis=2).reshape(-1, 6), dtype=np.float32)
 
 
-def load_visuals(urdf=URDF, directory=MESHES):
-    data = urdf.read_bytes()
-    manifest = json.loads((directory/'manifest.json').read_text())
-    if hashlib.sha256(data).hexdigest() != manifest['urdf_sha256'] or manifest['urdf_sha256'] != SHA256:
+def rd53_mesh_files():
+    manifest = json.loads(MESH_MANIFEST.read_text())
+    if manifest['urdf_sha256'] != URDF_SHA256:
         raise ValueError('外观网格与已校验 URDF 版本不一致')
+    return manifest['files']
+
+
+def mesh_source(mesh, directory, files):
+    name = Path(mesh.get('filename')).name
+    raw = (directory/name).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != files[name]:
+        raise ValueError('RD53 网格校验失败：'+name)
+    scale = np.fromstring(mesh.get('scale', '1 1 1'), sep=' ')
+    if scale.shape != (3,) or not np.isfinite(scale).all() or np.any(scale <= 0):
+        raise ValueError('RD53 网格缩放无效')
+    return raw, scale
+
+
+def load_visuals(urdf=URDF, directory=MESHES):
+    model = load_urdf(urdf)
+    files = rd53_mesh_files()
     visuals = []
-    for link in ET.fromstring(data).findall('link'):
+    for link in model.findall('link'):
         for visual in link.findall('visual'):
             mesh = visual.find('geometry/mesh')
             if mesh is None:
                 raise ValueError('厂家模型出现未支持的外观类型')
-            name = Path(mesh.get('filename')).name
-            raw = (directory/name).read_bytes()
-            if hashlib.sha256(raw).hexdigest() != manifest['files'][name]['sha256']:
-                raise ValueError('外观网格校验失败：'+name)
+            raw, scale = mesh_source(mesh, directory, files)
             vertices = stl_vertices(raw)
-            scale = np.fromstring(mesh.get('scale', '1 1 1'), sep=' ')
-            if scale.shape != (3,) or not np.isfinite(scale).all() or np.any(scale <= 0):
-                raise ValueError('外观网格缩放无效')
             vertices[:, :3] *= scale
             vertices[:, 3:] /= scale
             vertices[:, 3:] /= np.linalg.norm(vertices[:, 3:], axis=1)[:, None]

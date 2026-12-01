@@ -13,7 +13,8 @@ import numpy as np
 from apps.fairino_tcp_probe.tcp_core import pose_error, tcp_forward_matrix
 from apps.fairino_tcp_probe.tool_frames import for_arm, tool_config
 from apps.workbench.model import RobotModel, URDF
-from scripts.pico4.fairino.mounts import BODY_FROM_DH
+from scripts.pico4.fairino.mounts import arm_mounts
+from scripts.pico4.fairino.rd53 import load_urdf
 from tools.ik_experiments import fairino_qp_art7 as adapter
 from tools.ik_experiments.evaluate_fairino_qp import body_pose, homes, solver_reference, world_frame
 from tools.ik_experiments.setup_fairino_ik import ROOT
@@ -62,14 +63,16 @@ class DefinitionTests(unittest.TestCase):
             for key, col in [('lower', 0), ('upper', 1)]:
                 self.assertEqual(float(limit.get(key)), adapter.ARM_LIMITS[i, col])
                 limit.set(key, vendor.find('limit').get(key))
-            # Each truncated right angle becomes exactly +/-pi/2, sign preserved.
-            for value, original in zip(joint.find('origin').get('rpy').split(),
-                                       vendor.find('origin').get('rpy').split(), strict=True):
-                self.assertEqual(float(value), float(original) and math.copysign(math.pi / 2, float(original)))
-            joint.find('origin').set('rpy', vendor.find('origin').get('rpy'))
-            if name in adapter.LAST_WRIST_JOINTS:
-                self.assertEqual(joint.find('axis').get('xyz'), '0 0 1')
-                joint.find('axis').set('xyz', vendor.find('axis').get('xyz'))
+            for tag, attr in (('origin', 'rpy'), ('axis', 'xyz')):
+                original = vendor.find(tag).get(attr)
+                snapped = np.fromstring(joint.find(tag).get(attr), sep=' ')
+                np.testing.assert_allclose(snapped, np.fromstring(original, sep=' '), rtol=0, atol=1e-4)
+                if tag == 'axis':
+                    self.assertEqual(np.count_nonzero(snapped), 1)
+                    self.assertEqual(np.linalg.norm(snapped), 1.)
+                else:
+                    np.testing.assert_array_equal(snapped % (math.pi/2), np.zeros(3))
+                joint.find(tag).set(attr, original)
         # Torso, head, wheels and both arm mounts keep the vendor numbers.
         self.assertEqual(ET.tostring(actual), ET.tostring(expected))
 
@@ -102,7 +105,7 @@ class DefinitionTests(unittest.TestCase):
             q = body_pose(model.body, height, forward, roll, yaw)
             positions = adapter.urdf_coordinates(q, math.radians(model.body.neutral))
             raw, _ = model.transforms(positions)
-            return world_frame(raw['body_Link']) @ adapter.WORLD_FROM_BASE.T
+            return world_frame(raw['body_Link']) @ adapter.WORLD_FROM_BASE
         # X forward, Y left, Z up. Infer chest heading and lean from two
         # independent physical directions (chest forward and chest up).
         for sign in (-1, 1):
@@ -145,6 +148,7 @@ class NativeTests(unittest.TestCase):
 
     @native_case
     def test_native_head_lock_and_whole_chain_and_tool(self):
+        _, mounts = arm_mounts(load_urdf())
         for side, angles in zip(adapter.SIDES, self.seed[:14].reshape(2, 7)):
             q = self.seed.copy()
             q[14] = -2.
@@ -152,7 +156,7 @@ class NativeTests(unittest.TestCase):
             raw, _ = self.model.transforms(adapter.urdf_coordinates(self.seed, self.solver.upright_rad))
             for link in ('head_Link', 'body_Link', f'{side}_waist2_Link'):
                 np.testing.assert_allclose(frames[link], world_frame(raw[link]), rtol=0, atol=1e-9)
-            dh_tool = (world_frame(raw['body_Link']) @ BODY_FROM_DH[side]
+            dh_tool = (world_frame(raw['body_Link']) @ mounts[side]
                        @ tcp_forward_matrix(angles.tolist()) @ for_arm(tool_config('taccap'), side))
             # The solver's arm chain is the exact DH model, not merely within the gate.
             for candidate in (self.solver.forward(side, self.seed), self.solver.forward(side, q)):
@@ -167,16 +171,15 @@ class NativeTests(unittest.TestCase):
         calls = (lambda q: self.solver.forward('left', q), self.solver.frames,
                  lambda q: self.solver.solve_body(dict(left=np.eye(4), right=np.eye(4)), q),
                  lambda q: self.solver.solve_arms(dict(left=np.eye(4), right=np.eye(4)), q))
-        for (number, name, sign), (lo, hi) in zip(adapter.TORSO_MAPPING, self.solver.torso_limits):
+        for number, (lo, hi) in zip(range(20, 15, -1), self.solver.torso_limits, strict=True):
             for outside in (lo - 1e-9, hi + 1e-9):
                 q = self.seed.copy()
-                q[number - 1] = sign * (outside - (self.solver.upright_rad if name == 'j18' else 0.))
+                q[number - 1] = outside + (self.solver.upright_rad if number == 18 else 0.)
                 for call in calls:
-                    with self.assertRaisesRegex(ValueError, name + ' outside URDF'):
+                    with self.assertRaisesRegex(ValueError, f'j{number} outside URDF'):
                         call(q)
-        low = body_pose(self.model.body, 30)
-        with self.assertRaisesRegex(ValueError, 'j18 outside URDF'):
-            self.solver.forward('right', low)
+        low = body_pose(self.model.body, 0)
+        self.assertTrue(np.isfinite(self.solver.forward('right', low)).all())
 
     @native_case
     def test_selected_chest_body_direction_and_mutable_goal(self):

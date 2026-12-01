@@ -65,14 +65,14 @@ class NativeTests(unittest.TestCase):
 
     @native_case
     def test_command_bits_match_recorded_requests(self):
-        # Recorded with the same native build and inputs (fairino_ik Home posture,
+        # Recorded with RD53 and fairino_ik 596f90d (Home posture,
         # elbow lower bound, 40 iterations, per-cycle arm step bound). Include the side
         # mask and every IEEE-754 target in wire order. RECORD_DIGESTS=1 prints new values.
         for offset, sides, expected in (
-                (.2, ('left', 'right'), '0f8a20e91e57d9cf5623d9fe97dcb34dc88dfd175b3d787e6b093603a4a9adff'),
-                (300., ('left', 'right'), 'ff89b2fae3d940f88083772abfe35d48fbafaaa6b42010f24647fe6286fc98b5'),
-                (2500., ('left',), 'c585377a24b95b1b98e19e4d0bc2ec5f5f351b39b84aab8a52178a031e5c5154'),
-                (1., ('right',), '2922ffd012470ec60f351f8ce96363c5c93ee04ed01979ee9e1ab0f1f8947177')):
+                (.2, ('left', 'right'), 'b27e97b0931bdc2b7a83564b3f1d95ed9e18e18acd25542b99778974d08ca7ae'),
+                (300., ('left', 'right'), '84b8c16030f7e058638486aac2a50e46e661d4102dfc8517786b6dd900f30ff3'),
+                (2500., ('left',), 'd3659fce79d08bd2a3cf8e1ebeb9727adfcd9ffb8b9772d893c337a8c4841d2c'),
+                (1., ('right',), '3822bdef238524ee10d6fbe417e6633fb8e9d5cb10b93e467eb1245ac5621aff')):
             goals = {s: self.goals[s].copy() for s in sides}
             for side, goal in goals.items():
                 goal[:3, 3] += WORLD_FROM_V[side][:3, :3].T @ [offset, 0., -offset]

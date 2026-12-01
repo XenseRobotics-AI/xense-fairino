@@ -16,24 +16,17 @@ import numpy as np
 from apps.fairino_tcp_probe.tcp_core import BOUNDS_DEG, FLANGE_OFFSET_MM
 from apps.fairino_tcp_probe.tool_frames import for_arm
 from apps.fairino_upper_probe.body_control.body_core import load_config
-from apps.workbench.model import SHA256, URDF
+from scripts.pico4.fairino.rd53 import TORSO_LIMITS, hardware_torso, load_urdf, torso_angles
 from tools.ik_experiments.setup_fairino_ik import CACHE, PREFIX, check_linkage, extension_path
 
-# Hardware joint number, URDF name, multiplier. J18 additionally receives the
-# calibrated upright joint sum. J15 is measured but the solver never sees it.
-ARM_NAMES = ('j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7',
-             'j8', 'j9', 'j10', 'j11', 'j12', 'j13', 'j14')
-HEAD_MAPPING = (15, 'j17', 0.)
-TORSO_MAPPING = ((20, 'j20', -1.), (19, 'j19', 1.), (18, 'j18', -1.),
-                 (17, 'j16', 1.), (16, 'j15', 1.))
+ARM_NAMES = tuple(f'j{i}' for i in range(1, 15))
+TORSO_NAMES = tuple(f'j{i}' for i in TORSO_LIMITS)
 WORLD_FROM_BASE = np.array([[0., -1., 0., 0.], [1., 0., 0., 0.],
                             [0., 0., 1., 0.], [0., 0., 0., 1.]])
 SIDES = ('left', 'right')
 POSITION_MM, ORIENTATION_DEG = .02, .01
 NATIVE_DT = .02  # fairino_ik IKOptions.dt default
 ARM_LIMITS = np.tile(np.radians(BOUNDS_DEG), (2, 1))
-VENDOR_RIGHT_ANGLE = 1.5708
-LAST_WRIST_JOINTS = ('j7', 'j14')
 ELBOW_JOINTS = ('j4', 'j11')
 ELBOW_INDEX = (3, 10)
 
@@ -41,16 +34,10 @@ ELBOW_INDEX = (3, 10)
 def model_xml(elbow_min_deg=None):
     """Vendor whole-body URDF with this repo's arm limits and exact ART7 DH arms.
 
-    The CAD export truncates every right angle in the arm chains to 1.5708 and
-    tilts the last wrist axis by about 4e-5 rad. Against the DH model used by
-    all independent TCP validation that costs up to 0.0217 mm at the gripper
-    tip, above the 0.02 mm gate. Restoring the exact values removes it (< 1e-9 mm).
-    Torso, mounts and every other joint keep the vendor numbers.
+    Snap CAD rounding in arm origins and axes to their nominal DH directions.
+    Torso geometry and shoulder mounts remain in the RD53 link frames.
     """
-    original = URDF.read_bytes()
-    if hashlib.sha256(original).hexdigest() != SHA256:
-        raise ValueError('Whole-body URDF changed; recheck the joint mapping')
-    root = ET.fromstring(original)
+    root = load_urdf()
     for name, (lower, upper) in zip(ARM_NAMES, ARM_LIMITS, strict=True):
         joint = root.find(f"joint[@name='{name}']")
         limit = joint.find('limit')
@@ -58,16 +45,9 @@ def model_xml(elbow_min_deg=None):
         limit.set('upper', str(float(upper)))
         origin = joint.find('origin')
         rpy = [float(value) for value in origin.get('rpy').split()]
-        if any(value and abs(value) != VENDOR_RIGHT_ANGLE for value in rpy):
-            raise ValueError(f'{name}: arm origin is no longer a truncated right angle')
-        origin.set('rpy', ' '.join(repr(math.copysign(math.pi / 2, value)) if value else '0'
-                                   for value in rpy))
-    for name in LAST_WRIST_JOINTS:
-        axis = root.find(f"joint[@name='{name}']/axis")
-        x, y, z = (float(value) for value in axis.get('xyz').split())
-        if z != 1. or max(abs(x), abs(y)) > 1e-4:
-            raise ValueError(f'{name}: last wrist axis is no longer a slightly tilted +Z')
-        axis.set('xyz', '0 0 1')
+        origin.set('rpy', ' '.join(str(round(value / (math.pi / 2)) * (math.pi / 2)) for value in rpy))
+        axis = joint.find('axis')
+        axis.set('xyz', ' '.join(str(round(float(value))) for value in axis.get('xyz').split()))
     if elbow_min_deg is not None:
         # Solver model only: keep both elbows on the Home (positive) branch.
         # fairino_ik's posture task acts in the hands' null space and cannot
@@ -126,7 +106,7 @@ def _native(path):
                            'tools/ik_experiments/setup_fairino_ik.py --install')
     check_linkage(path)
     # Import just the pybind extension by absolute path. The upstream Python
-    # package initializer probes other site-packages and globally preloads v3.
+    # runtime probes other site-packages; our extension is linked to the isolated prefix.
     spec = importlib.util.spec_from_file_location('fairino_art7._native', path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -143,22 +123,12 @@ def _hardware(values, *, copy=False):
     return q.astype(float, copy=copy)
 
 
-def _torso_values(hardware, upright_rad):
-    return [sign * hardware[number - 1] + (upright_rad if name == 'j18' else 0.)
-            for number, name, sign in TORSO_MAPPING]
-
-
-def torso_angles(hardware, upright_rad):
-    return np.array(_torso_values(hardware, upright_rad))
-
-
 def urdf_coordinates(hardware, upright_rad):
     """Mapped coordinates for independent FK, including out-of-range model audits."""
     q = _hardware(hardware)
     positions = dict(zip(ARM_NAMES, q[:14], strict=True))
-    positions[HEAD_MAPPING[1]] = 0.
-    positions.update({name: angle for (_, name, _), angle in
-                      zip(TORSO_MAPPING, torso_angles(q, upright_rad), strict=True)})
+    positions['j15'] = 0.
+    positions.update(zip(TORSO_NAMES, torso_angles(q, upright_rad), strict=True))
     return positions
 
 
@@ -265,15 +235,14 @@ class Art7FairinoQP:
         self._chest = self._api.Model(str(path), 'body_Link', 'body_Link', args[3], True)
         self._tool_inverse = {side: None if optimize_tool_tcp else np.linalg.inv(offset).tobytes()
                               for side, offset in self.wrist_from_tool.items()}
-        names = list(ARM_NAMES) + [row[1] for row in TORSO_MAPPING]
-        if list(self._body.joint_names) != names:
+        if tuple(self._body.joint_names) != ARM_NAMES + TORSO_NAMES or self._body.head_joint != 'j15':
             raise RuntimeError('Upstream joint order differs from the hardware mapping')
         self.torso_limits = np.asarray(self._body.torso_limits)
         self._torso_bounds = self.torso_limits.tolist()
 
     def _torso(self, q):
-        torso = _torso_values(q, self.upright_rad)
-        for (_, name, _), value, (lo, hi) in zip(TORSO_MAPPING, torso, self._torso_bounds, strict=True):
+        torso = torso_angles(q, self.upright_rad)
+        for name, value, (lo, hi) in zip(TORSO_NAMES, torso, self._torso_bounds, strict=True):
             if not lo <= value <= hi:
                 raise ValueError(f'{name} outside URDF limits: {value} not in [{lo}, {hi}] rad')
         return torso
@@ -361,8 +330,7 @@ class Art7FairinoQP:
         solution = result.q
         q[:14] = solution[:14]
         if active:
-            for (number, name, sign), value in zip(TORSO_MAPPING, solution[14:], strict=True):
-                q[number - 1] = sign * (value - (self.upright_rad if name == 'j18' else 0.))
+            q[15:20] = hardware_torso(solution[14:], self.upright_rad)
         # Check the native result once, then use the same validated seed
         # and options for both sides. A body direction only consumes joints.
         _hardware(q)

@@ -297,11 +297,14 @@ class WholeBodyTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'J18.*15°/s') as rejected:
             receiver(hw, [valid, slight, None], solver.body, speed=(3, 18, -15.01))
         print('OFFLINE_REJECT measured_speed', rejected.exception)
+        low = pose(solver.body, h=16.2, forward=.59, x=1.02).tolist()
+        status = NS(latest=dict(body_start_ready=True, hardware=dict(position=low, command_position=low)),
+                    done=threading.Event(), last_status=vr_client.time.monotonic())
+        vr_client.wait_for_body_start(status, solver)
+        bad = pose(solver.body, h=16.2, forward=.59, x=5.1).tolist()
+        status.latest['hardware'] = dict(position=bad, command_position=bad)
         with self.assertRaisesRegex(ValueError, 'bash run.sh body') as rejected:
-            low = pose(solver.body, h=16.2, forward=.59, x=1.02).tolist()
-            vr_client.wait_for_body_start(NS(latest=dict(body_start_ready=True, hardware=dict(
-                position=low, command_position=low)), done=threading.Event(),
-                last_status=vr_client.time.monotonic()), solver)
+            vr_client.wait_for_body_start(status, solver)
         print('OFFLINE_REJECT before_enable', rejected.exception)
 
     @isolated

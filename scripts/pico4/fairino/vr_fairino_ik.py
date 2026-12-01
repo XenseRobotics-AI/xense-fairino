@@ -4,7 +4,6 @@ import math
 import marshal
 import sys
 import time
-import xml.etree.ElementTree as ET
 
 import numpy as np
 
@@ -13,12 +12,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from body_core import load_config
-from mounts import BODY_FROM_DH, CHEST_FROM_DH, MODEL_PATH, origin_matrix
+from mounts import BASE_FROM_TELEOP, arm_mounts, origin_matrix
+from rd53 import TORSO_LIMITS, load_urdf, torso_angles
 from tcp_core import ARMS, MODEL_ID, check_arm_limits, finite_vector, multiply, tcp_forward_matrix, wrist_to_flange
 from tool_frames import for_arm, validate_runtime
 from tools.ik_experiments.fairino_qp_art7 import (
     Art7FairinoQP, ORIENTATION_DEG, POSITION_MM, WORLD_FROM_BASE,
-    matrix_error, rigid_transform, torso_angles,
+    matrix_error, rigid_transform,
 )
 from vendor_kinematics import VendorKinematics
 from vr_core import (BODY_EPS, KIND, PATH_LIMIT_MM, PATH_TOL_MM, TORSO_JOINTS, TORSO_ROLL_DEG,
@@ -48,10 +48,11 @@ ROUNDING_RAD = 2e-14
 AXES = [j-1 for j in TORSO_JOINTS]
 _VENDOR_FORWARD_TCP = VendorKinematics.forward_tcp
 ARM_SLICE = {'left': slice(0, 7), 'right': slice(7, 14)}
+# Clutches express PICO deltas in the existing virtual arm bases.
 WORLD_FROM_V = {}
-for _side, _mount in CHEST_FROM_DH.items():
+for _side, _input_rotation in BASE_FROM_TELEOP.items():
     WORLD_FROM_V[_side] = np.eye(4)
-    WORLD_FROM_V[_side][:3, :3] = _mount[:3, :3]
+    WORLD_FROM_V[_side][:3, :3] = _input_rotation.T
 
 
 def _tool_signature(config):
@@ -114,15 +115,16 @@ class BodyPath:
             raise _body_error('启动躯干姿态超出范围')
         self.lower = np.array([0., min(0., pitch), min(-90., yaw)])
         self.upper = np.array([max(h, 100.), max(45., pitch), max(90., yaw)])
-        left, right = 0., 100.
-        for _ in range(48):
-            mid = (left+right)/2
-            candidate = self.at_height(mid, self.lower[1], yaw, q)[0]
-            if torso_in_limits(candidate, body):
-                right = mid
-            else:
-                left = mid
-        self.lower[0] = right+HEIGHT_MARGIN
+        if not torso_in_limits(self.at_height(0., self.lower[1], yaw, q)[0], body):
+            left, right = 0., 100.
+            for _ in range(48):
+                mid = (left+right)/2
+                candidate = self.at_height(mid, self.lower[1], yaw, q)[0]
+                if torso_in_limits(candidate, body):
+                    right = mid
+                else:
+                    left = mid
+            self.lower[0] = right+HEIGHT_MARGIN
         if h < self.lower[0]-BODY_EPS:
             raise _body_error(f'当前路径请升至 {math.ceil(self.lower[0]*100)/100:.2f}% 以上')
         if not torso_in_limits(q, body):
@@ -244,9 +246,11 @@ class FairinoQPIK:
         self.clock = clock
         self.path = None
         self.reset()
-        root = ET.parse(MODEL_PATH)
+        root = load_urdf()
+        _, self.body_from_dh = arm_mounts(root)
         self.chain = []
-        for name in ('j20', 'j19', 'j18', 'j16', 'j15'):
+        for number in TORSO_LIMITS:
+            name = f'j{number}'
             joint = root.find(f"./joint[@name='{name}']")
             axis = np.fromstring(joint.find('axis').get('xyz'), sep=' ')
             # The pinned torso URDF contains only +Z and -Z revolutes.
@@ -259,7 +263,7 @@ class FairinoQPIK:
             body = self.world_from_body(seed)
             _assert_fk(body, rigid_transform(self.solver.body_frame(seed), 1e-6), '启动躯干')
             for side, arm in ARM_SLICE.items():
-                full = body @ BODY_FROM_DH[side] @ self.arm_tcp(side, seed[arm])
+                full = body @ self.body_from_dh[side] @ self.arm_tcp(side, seed[arm])
                 _assert_fk(full, self.solver.forward(side, seed), f'启动 {side}')
 
     def set_home(self, target):
@@ -332,7 +336,7 @@ class FairinoQPIK:
         return np.asarray(tcp_forward_matrix(q.tolist())) @ self.tool[side]
 
     def teleop_tcp(self, side, q, arm_tcp):
-        return WORLD_FROM_V[side].T @ self.world_from_body(q) @ BODY_FROM_DH[side] @ arm_tcp
+        return WORLD_FROM_V[side].T @ self.world_from_body(q) @ self.body_from_dh[side] @ arm_tcp
 
     def _all_goals(self, goals, seed):
         return {s: goals[s] if s in goals else self.solver.forward(s, seed) for s in ARMS}
@@ -341,7 +345,7 @@ class FairinoQPIK:
         old_world = fk.world(before)
         new_world = fk.world(after)
         for side, goal in goals.items():
-            body_tcp = BODY_FROM_DH[side] @ fk.tcp(side, frozen_arms[ARM_SLICE[side]])
+            body_tcp = self.body_from_dh[side] @ fk.tcp(side, frozen_arms[ARM_SLICE[side]])
             if _cost(matrix_error(goal, new_world @ body_tcp)) >= _cost(matrix_error(goal, old_world @ body_tcp)):
                 return False
         return True
@@ -485,7 +489,7 @@ class FairinoQPIK:
             arms = self._solve_arms(self._all_goals(goals, new_q), new_q, dt)
         world = fk.world(new_q)
         _assert_fk(world, rigid_transform(self.solver.body_frame(new_q), 1e-6), '躯干')
-        entries = {s: self._entry(kin, s, goals, arms, new_q, world @ BODY_FROM_DH[s], hw, guard, fk)
+        entries = {s: self._entry(kin, s, goals, arms, new_q, world @ self.body_from_dh[s], hw, guard, fk)
                    for s in goals}
         final_q = new_q.copy()
         for s, entry in entries.items():

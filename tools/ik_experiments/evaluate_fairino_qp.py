@@ -17,9 +17,10 @@ from apps.fairino_tcp_probe.tcp_core import FLANGE_OFFSET_MM, pose_error, tcp_fo
 from apps.fairino_tcp_probe.tool_frames import for_arm, tool_config
 from apps.workbench.model import RobotModel, rotation
 from scripts.pico4.fairino.home_presets import HOME_PRESETS
-from scripts.pico4.fairino.mounts import BODY_FROM_DH
+from scripts.pico4.fairino.mounts import arm_mounts
+from scripts.pico4.fairino.rd53 import load_urdf
 from tools.ik_experiments.fairino_qp_art7 import (
-    ARM_LIMITS, CACHE, ORIENTATION_DEG, POSITION_MM, SIDES, TORSO_MAPPING,
+    ARM_LIMITS, CACHE, ORIENTATION_DEG, POSITION_MM, SIDES, TORSO_NAMES,
     Art7FairinoQP, WORLD_FROM_BASE, model_xml, torso_angles, urdf_coordinates,
 )
 
@@ -78,6 +79,7 @@ def arm_samples():
 
 def forward_audit(solvers, tools, model):
     arm, chain = {mode: {} for mode in tools}, {}
+    _, body_from_dh = arm_mounts(load_urdf())
     for state in TORSOS:
         q = body_pose(model.body, *state)
         q[14] = .83  # Measured head deliberately differs from model zero.
@@ -90,7 +92,7 @@ def forward_audit(solvers, tools, model):
             for frame, matrix in raw.items():
                 update_maximum(chain, pose_error(world_frame(matrix), native[frame]), dict(case, link=frame))
             for side, angles in zip(SIDES, q_arm.reshape(2, 7)):
-                dh_flange = body @ BODY_FROM_DH[side] @ tcp_forward_matrix(angles.tolist())
+                dh_flange = body @ body_from_dh[side] @ tcp_forward_matrix(angles.tolist())
                 wrist = world_frame(raw[side + '_waist2_Link'])
                 flange = np.eye(4)
                 flange[:3, 3] = FLANGE_OFFSET_MM
@@ -134,7 +136,8 @@ def mapping_audit(solver, model):
         height, forward, roll, yaw = state
         q = body_pose(body, *state)
         frames = solver.frames(q)
-        chest = frames['body_Link'] @ WORLD_FROM_BASE.T
+        # In RD53 body_Link, +Y is chest forward and -X is left.
+        chest = frames['body_Link'] @ WORLD_FROM_BASE
         expected = np.eye(4)
         expected[:3, :3] = expected_rotation(forward, roll, yaw)
         _, angle = pose_error(chest, expected)
@@ -151,22 +154,22 @@ def mapping_audit(solver, model):
 
 
 def height_limits(solver, body):
-    # All three fold angles decrease monotonically along this calibrated lift path.
+    # Each fold angle varies monotonically along the calibrated lift path.
     rows = []
     for forward in (0, 5, 15, 25, 35, 45):
         cutoffs = {}
-        for i, (_, name, _) in enumerate(TORSO_MAPPING):
+        for i, name in enumerate(TORSO_NAMES):
             lo, hi = solver.torso_limits[i]
             def angle(height):
                 return torso_angles(body_pose(body, height, forward), solver.upright_rad)[i]
-            if angle(100) < lo or angle(100) > hi or angle(0) < lo:
+            if not lo <= angle(100) <= hi:
                 raise ValueError(f'Recheck height interval topology for {name}')
-            if angle(0) <= hi:
+            if lo <= angle(0) <= hi:
                 continue
             left, right = 0., 100.
             for _ in range(52):
                 mid = (left + right) / 2
-                if angle(mid) > hi:
+                if not lo <= angle(mid) <= hi:
                     left = mid
                 else:
                     right = mid
@@ -177,8 +180,8 @@ def height_limits(solver, body):
 
 # Reproduce the *initial* upstream box samples; a failed hold solve may move
 # away from its seed and reports the returned candidate's clearance instead.
-BOXES_MM = {'body_Link': ((0, 7.5, 225), (160, 168.7, 225)),
-            'waist_Link': ((0, 30.05, -129.1), (118, 109.95, 185.9)),
+BOXES_MM = {'body_Link': ((0, -7.52, 225.5), (160.01, 168.69, 224.5)),
+            'waist_Link': ((30.04, 0, -49.09), (109.97, 118, 185.91)),
             'base_link': ((0, -149.33, 20.25), (301.65, 382.33, 191.25))}
 
 
@@ -265,6 +268,10 @@ def main():
     gates['full_chain'] = chain['position_mm'] <= 1e-8 and chain['orientation_deg'] <= 1e-5
     gates['mapping'] = (mapping['max_orientation_error_deg'] <= ORIENTATION_DEG
                         and max(mapping['max_height_error_mm'], mapping['max_horizontal_drift_mm']) <= POSITION_MM)
+    gates['home_clearance'] = all(
+        box['hold_iterations'] == 0 and not box['violates_minimum']
+        and abs(box['minimum_mm'] - box['hold_native_clearance_mm']) < 1e-6
+        for box in (run['initial_box'] for run in solves.values()))
     gates['solve'] = all(
         all(run['cases'][key]['success'] == run['cases'][key]['samples'] for key in ('near_arms', 'far_body'))
         and run['cases']['far_arms']['success'] == 0

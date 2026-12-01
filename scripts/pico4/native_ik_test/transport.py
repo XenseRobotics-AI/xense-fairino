@@ -15,7 +15,7 @@ def source_bundle():
         'apps/fairino_upper_probe/body_control': ('body_core.py',),
         'apps/fairino_tcp_probe': ('tcp_core.py', 'tcp_frames.py', 'tcp_jog.py',
                                    'tcp_robot.py', 'tool_frames.py'),
-        'scripts/pico4/fairino': ('vr_core.py', 'vr_robot.py', 'vr_lift.py', 'vr_lift_presets.py', 'vr_timing.py'),
+        'scripts/pico4/fairino': ('rd53.py', 'vr_core.py', 'vr_robot.py', 'vr_lift.py', 'vr_lift_presets.py', 'vr_timing.py'),
         'tools/ik_experiments': ('__init__.py', 'art7_qp.py', 'art7_native.py', 'art7_native.cpp'),
         'scripts/pico4/native_ik_test': ('__init__.py', 'protocol.py', 'planner.py', 'server.py'),
     }

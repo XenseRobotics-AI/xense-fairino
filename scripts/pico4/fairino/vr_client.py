@@ -54,7 +54,7 @@ def remote_command(args):
     require_robot_backend(getattr(args, 'ik_backend', 'vendor'))
     bundle = {name: (SHARED/(name+".py")).read_text() for name in ("wrist_guard", "probe_core", "robot_probe")}
     bundle.update({name: (TCP/(name+".py")).read_text() for name in ("tcp_core", "tool_frames", "tcp_frames", "tcp_jog", "tcp_robot")})
-    bundle.update({name: (HERE/(name+".py")).read_text() for name in ("vr_timing", "vr_core", "vr_link_check", "vr_robot")})
+    bundle.update({name: (HERE/(name+".py")).read_text() for name in ("vr_timing", "rd53", "vr_core", "vr_link_check", "vr_robot")})
     bundle['body_core'] = (SHARED/'body_control/body_core.py').read_text()
     bundle['vr_lift'] = (HERE/'vr_lift.py').read_text()
     bundle['vr_lift_presets'] = (HERE/'vr_lift_presets.py').read_text()
@@ -80,7 +80,7 @@ def remote_command(args):
         argv.extend(['--body-lift', '--body-config-json', json.dumps(config)])
     loader = ("import base64,zlib,json,sys,types;"
         f"bundle=json.loads(zlib.decompress(base64.b64decode({encoded!r})));\n"
-        "for name in ('wrist_guard','probe_core','robot_probe','tcp_core','tool_frames','tcp_frames','tcp_jog','tcp_robot','body_core','vr_lift','vr_lift_presets','vr_timing','vr_core','vr_link_check'):\n"
+        "for name in ('wrist_guard','probe_core','robot_probe','tcp_core','tool_frames','tcp_frames','tcp_jog','tcp_robot','body_core','vr_lift','vr_lift_presets','vr_timing','rd53','vr_core','vr_link_check'):\n"
         " m=types.ModuleType(name);sys.modules[name]=m;exec(compile(bundle[name],name+'.py','exec'),m.__dict__)\n"
         f"sys.argv={argv!r}\n"
         "exec(compile(bundle['vr_robot'],'vr_robot.py','exec'),{'__name__':'__main__'})")
@@ -547,7 +547,7 @@ def operate(args, kin, stream, connection):
                             cartesian.accepted_plan(outgoing, frame, hands)
                             targets_rate.mark(now)
                             log.write(json.dumps({"local_time": time.time(), "plan_monotonic": now, "vr_stamp": frame["stamp"],
-                                "sensitivity": sensitivity, "mapping": 'fairino_qp_fixed_base' if whole_body else MAPPING_ID,
+                                "sensitivity": sensitivity, "mapping": 'fairino_qp_rd53_20261030_fixed_base' if whole_body else MAPPING_ID,
                                 "ik_backend": ik_backend,
                                 "mode": control_mode, "rotation_mode": rotation_mode, "controller_sides": hands,
                                 "heading_yaw_deg": heading_yaw_deg,

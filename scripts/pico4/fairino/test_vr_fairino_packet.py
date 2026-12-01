@@ -12,12 +12,11 @@ import numpy as np
 
 import paths
 from body_core import load_config
-from mounts import MODEL_PATH
+from rd53 import urdf_path, torso_angles
 from tcp_core import MODEL_ID, tcp_forward_matrix
 from vr_core import (KIND, TORSO_JOINTS, TORSO_LIMITS, direct_positions, require_robot_request,
                      torso_in_limits, validate)
 from vr_fairino_ik import AXES, BodyPath
-from tools.ik_experiments.fairino_qp_art7 import TORSO_MAPPING, torso_angles
 
 
 def pose(body, h=66.7, forward=0., roll=0., yaw=0., x=0.):
@@ -76,14 +75,14 @@ class PacketContract(unittest.TestCase):
         self.assertEqual([new[14], new[16]], [held[14], held[16]])
 
     def test_receiver_urdf_table_and_mapping(self):
-        root = ET.parse(MODEL_PATH)
-        self.assertEqual(tuple(row[:3] for row in TORSO_LIMITS), TORSO_MAPPING)
-        for j,name,sign,lo,hi in TORSO_LIMITS:
-            limits = root.find(f"./joint[@name='{name}']/limit")
+        root = ET.parse(urdf_path())
+        self.assertEqual(tuple(TORSO_LIMITS), (20, 19, 18, 17, 16))
+        for j, (lo, hi) in TORSO_LIMITS.items():
+            limits = root.find(f"./joint[@name='j{j}']/limit")
             self.assertEqual((lo,hi), tuple(float(limits.get(k)) for k in ('lower','upper')))
             for bound in (lo-.001,hi+.001):
                 q = self.q.copy()
-                q[j-1] = sign*(bound-(math.radians(self.body.neutral) if j == 18 else 0.))
+                q[j-1] = bound + (math.radians(self.body.neutral) if j == 18 else 0.)
                 self.assertFalse(torso_in_limits(q,self.body))
 
     def test_receiver_checks_both_path_offsets_jump_and_roll(self):
@@ -100,7 +99,8 @@ class PacketContract(unittest.TestCase):
             check(self.q, pose(self.body, yaw=1.51))
         with self.assertRaisesRegex(ValueError, '侧倾'):
             check(pose(self.body, roll=.21), self.q)
-        bad = pose(self.body, 32., forward=-.8)
+        bad = self.q.copy()
+        bad[19] = .001  # Above the RD53 j20 upper limit.
         with self.assertRaisesRegex(ValueError, 'URDF'):
             check(bad, bad)
 
@@ -113,12 +113,12 @@ class PacketContract(unittest.TestCase):
                                                                  path_offset_mm=path.offset))
         validate({'command_position':q.tolist()},p,100.,body=self.body)
 
-    def test_35_to_100_percent_keeps_offset_at_every_receiver_step(self):
-        start = pose(self.body,35.,1.,x=3.55)
+    def test_zero_to_100_percent_keeps_offset_at_every_receiver_step(self):
+        start = pose(self.body,0.,1.,x=3.55)
         path = BodyPath(self.body,start)
         self.assertAlmostEqual(path.offset,3.55)
         previous = start
-        for height in np.linspace(35.,100.,781):
+        for height in np.linspace(0.,100.,1001):
             q = np.array(path.at_height(height,1.,0.,start)[0])
             p = dict(self.packet, ik_backend='fairino_qp', torso=dict(target=q[AXES].tolist(),
                                                                      path_offset_mm=path.offset))
@@ -126,11 +126,11 @@ class PacketContract(unittest.TestCase):
             self.assertAlmostEqual(self.body.state(q)['forward_offset_mm'],path.offset,places=10)
             previous = q
 
-    def test_negative_starting_pitch_sets_worst_case_lower_height(self):
+    def test_calibrated_low_pose_in_rd53_envelope_with_negative_starting_pitch(self):
         q = pose(self.body,forward=-.8)
         path = BodyPath(self.body,q)
-        self.assertTrue(34.45 < path.lower[0] < 34.55)
-        self.assertFalse(torso_in_limits(pose(self.body,32.789909,-.8),self.body))
+        self.assertEqual(path.lower[0], 0.)
+        self.assertTrue(torso_in_limits(pose(self.body,0.,-.8),self.body))
         for x in (-5.,0.,3.55,5.):
             for pitch in (-1.,0.,46.):
                 q = pose(self.body,100.4,pitch,x=x)
@@ -140,8 +140,8 @@ class PacketContract(unittest.TestCase):
                         for y in (-90.,0.,90.):
                             full = path.at_height(h,p,y,q)[0]
                             native_angles = torso_angles(full,math.radians(self.body.neutral))
-                            self.assertTrue(all(row[3] <= a <= row[4] for row,a in
-                                                zip(TORSO_LIMITS,native_angles)))
+                            self.assertTrue(all(lo <= a <= hi for (lo, hi),a in
+                                                zip(TORSO_LIMITS.values(),native_angles,strict=True)))
 
     def test_braking_at_box_boundary_limits_command_deceleration(self):
         dt = 1/450
@@ -159,7 +159,7 @@ class PacketContract(unittest.TestCase):
         self.assertAlmostEqual(speed[-1,0],0.,places=5)
 
     def test_invalid_start_explains_body_controls(self):
-        for q in (pose(self.body,30),pose(self.body,roll=.21),pose(self.body,x=5.1),
+        for q in (pose(self.body,-1.1),pose(self.body,roll=.21),pose(self.body,x=5.1),
                   pose(self.body,forward=-1.1),pose(self.body,yaw=91.1)):
             with self.assertRaisesRegex(ValueError,'身体程序'):
                 BodyPath(self.body,q)

@@ -1,6 +1,7 @@
 """Offline regression checks. No SSH, ROS or motor commands."""
 import io
 import json
+import math
 from pathlib import Path
 import sys
 import tempfile
@@ -158,22 +159,22 @@ class ModelTests(unittest.TestCase):
         self.assertNotIn('j17', positions)
         self.assertEqual(positions['j14'], .1)
         self.assertAlmostEqual(positions['j19'], 9.)
-        self.assertAlmostEqual(positions['j20'], -9.)
+        self.assertAlmostEqual(positions['j20'], 9.)
+        self.assertAlmostEqual(positions['j18'], 9. - math.radians(model.body.neutral))
 
     def test_demo_only_torso_display_matches_adapter_mapping(self):
-        import math
-        from tools.ik_experiments.fairino_qp_art7 import TORSO_MAPPING, torso_angles
+        from scripts.pico4.fairino.rd53 import torso_angles
         model = RobotModel()
         q = [.01*i for i in range(20)]
         names = [f'j{i}' for i in range(1, 21)]
         hardware = dict(joint_names=names[::-1], position=q[::-1])
         default = model.measured_positions(hardware)
         demo = model.measured_positions(hardware, demo=True)
-        self.assertEqual(set(demo)-set(default), {'j15', 'j16'})
+        self.assertEqual(set(demo)-set(default), {'j16', 'j17'})
         self.assertEqual(default, {k: demo[k] for k in default})
-        self.assertNotIn('j17', demo)
-        for (_, name, _), angle in zip(TORSO_MAPPING, torso_angles(q, math.radians(model.body.neutral))):
-            self.assertEqual(demo[name], angle)
+        self.assertNotIn('j15', demo)
+        for number, angle in zip(range(20, 15, -1), torso_angles(q, math.radians(model.body.neutral)), strict=True):
+            self.assertEqual(demo[f'j{number}'], angle)
 
     def test_saved_high_low_calibration_drives_same_height_and_chest_attitude(self):
         import numpy as np
@@ -186,14 +187,16 @@ class ModelTests(unittest.TestCase):
             transforms, _ = model.transforms(positions)
             poses.append(transforms)
             self.assertAlmostEqual(model.body_state(hw)['height'], height, places=7)
-            np.testing.assert_allclose(transforms['body_Link'][:3, :3], np.eye(3), atol=3e-5)
+            np.testing.assert_allclose(transforms['body_Link'][:3, :3], np.diag([-1., -1., 1.]), atol=3e-5)
         self.assertAlmostEqual((poses[1]['hip_Link'][2,3]-poses[0]['hip_Link'][2,3])*1000,
                                model.body.travel, places=6)
 
     def test_urdf_arm_flange_matches_existing_verified_fk(self):
         import numpy as np
         from tcp_core import forward_matrix, wrist_to_flange
-        from tcp_frames import CHEST_FROM_DH, CHEST_FROM_BODY
+        from scripts.pico4.fairino.mounts import arm_mounts
+        from scripts.pico4.fairino.rd53 import load_urdf
+        _, body_from_dh = arm_mounts(load_urdf())
         model = RobotModel()
         angles = [.5, 1.2, -1.4, 1.6, .2, .1, -.2]
         positions = {f'j{i}': angles[(i-1)%7] for i in range(1,15)}
@@ -203,9 +206,9 @@ class ModelTests(unittest.TestCase):
             joint = next(j for j in model.joints if j.get('name') == f'j{number}')
             link = joint.find('child').get('link')
             tip = np.eye(4); tip[0,3] = -.106
-            measured = np.asarray(CHEST_FROM_BODY) @ body_inv @ transforms[link] @ tip
+            measured = body_inv @ transforms[link] @ tip
             measured[:3,3] *= 1000
-            reference = np.asarray(CHEST_FROM_DH[side]) @ np.asarray(wrist_to_flange(forward_matrix(angles)))
+            reference = body_from_dh[side] @ np.asarray(wrist_to_flange(forward_matrix(angles)))
             np.testing.assert_allclose(measured, reference, atol=.02)
 
 

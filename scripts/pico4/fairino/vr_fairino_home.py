@@ -5,7 +5,6 @@ import numpy as np
 
 from vr_fairino_ik import (ARM_SLICE, AXES, RESTART_GAP, ROUNDING_RAD,
                            _assert_fk, _CycleFK)
-from mounts import BODY_FROM_DH
 from tcp_core import finite_vector
 from tools.ik_experiments.fairino_qp_art7 import rigid_transform
 from vr_home import HomeMotion
@@ -121,7 +120,7 @@ class FairinoHomeMotion:
         entries = {}
         for side, arm in ARM_SLICE.items():
             target, tcp, _ = backend._verified(kin, side, q[arm], hold['tcp'][side],
-                                                world @ BODY_FROM_DH[side], fk)
+                                                world @ backend.body_from_dh[side], fk)
             self.guard.arm_segment(target, target, hw['velocity'][arm])
             self.guard.arm_segment(hw['position'][arm], target, hw['velocity'][arm])
             entries[side] = dict(reference=target[:], target=target, tcp=tcp.ravel().tolist())

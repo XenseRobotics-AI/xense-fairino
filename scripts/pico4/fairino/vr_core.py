@@ -3,16 +3,13 @@ import math
 from tcp_core import MODEL_ID, ARMS, check_arm_limits, finite_vector, tcp_forward_matrix, pose_error, multiply
 from tool_frames import tool_config, validate_runtime, for_arm
 from tcp_jog import LEASE
+from rd53 import TORSO_LIMITS, torso_angles
 from vr_lift import lift_axis
 
 KIND = "fairino_pico_cartesian_v4"
 LIFT_MODE = "preset_v1"
 ROBOT_IK_BACKENDS = ('native', 'vendor', 'tron2', 'fairino_qp')
 TORSO_JOINTS = (16, 18, 19, 20)
-# Hardware number, URDF joint, direction and manufacturer limits (rad).
-TORSO_LIMITS = ((20, 'j20', -1, 0., .9599), (19, 'j19', 1, 0., 2.2689),
-                (18, 'j18', -1, -1.0472, 1.0472), (17, 'j16', 1, -.4887, .4887),
-                (16, 'j15', 1, -3.002, 3.002))
 TORSO_ROLL_DEG = .2
 PATH_LIMIT_MM = 5.
 PATH_TOL_MM = .05
@@ -21,9 +18,8 @@ BODY_EPS = 1e-9  # Roundoff at an inclusive body-state boundary (mm, %, degrees)
 
 
 def torso_in_limits(q, body):
-    neutral = math.radians(body.neutral)
-    return all(lo <= sign*q[j-1] + (neutral if name == 'j18' else 0.) <= hi
-               for j, name, sign, lo, hi in TORSO_LIMITS)
+    angles = torso_angles(q, math.radians(body.neutral))
+    return all(lo <= angle <= hi for angle, (lo, hi) in zip(angles, TORSO_LIMITS.values(), strict=True))
 
 
 def torso_target(torso):
