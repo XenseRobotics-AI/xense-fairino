@@ -23,7 +23,7 @@ on-site verification. A disconnected client may miss the final status.
 
 --bench requires a terminal. Space toggles follow after ready; q quits.
 The live keyboard loop supplies heartbeats. --left/--right take USB paths;
-use auto for a single unambiguous USB port. Each selected hand homes at start.
+use auto for a single unambiguous USB port. Wait for firmware power-up homing before starting the service.
 """
 import argparse
 from contextlib import ExitStack

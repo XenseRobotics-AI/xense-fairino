@@ -53,20 +53,15 @@ PICO 页显式勾选夹爪和身体升降后再启动：食指 Trigger 线性控
 
 ## 达显灵巧手依赖
 
-`third_party/tsensei_retarget` 是固定到上游提交的子模块。运行服务和构建原生驱动均使用此目录。子模块相对 URL 适用于本地仓库布局：Fairino 来源为 `02_Fairino/fairino-robot-toolkit`，DXHand 来源为同一父目录下的 `05_DXHand/TsenseIV2C-main`。目前只验证了这个本地来源。通过 GitHub 克隆 Fairino 时，请先在该克隆中指定有权访问、含固定提交和 Manus LFS 对象的 DXHand 仓库：
+`third_party/tsensei_retarget` 的 Git 提交由父库固定。共享 Git/LFS 地址待上游确认，首次克隆 Fairino 时请用普通 `git clone`，然后显式选择有权使用且包含该提交和 LFS 对象的本地 DXHand 仓库。直接初始化尚未配置来源的 DXHand 会提示 `No url found`。先安装 Git LFS，再从 Fairino 根目录运行：
 
 ```bash
-git config submodule.third_party/tsensei_retarget.url "$(realpath /path/to/TsenseIV2C-main)"
-```
-
-安装 Git LFS，并在仓库根目录执行以下命令。本地可信来源需要单次允许文件传输。更新 Fairino 后同样执行这组命令，可使子模块和本地扩展一起更新到对应版本。
-
-```bash
-git -c protocol.file.allow=always submodule update --init -- third_party/tsensei_retarget
-git -C third_party/tsensei_retarget lfs pull
+bash tools/dxhand/init_submodule.sh /path/to/TsenseIV2C-main
 bash setup.sh dxhand
 .local/dxhand/env/bin/python tools/dxhand/check_retarget.py
 ```
+
+首次安装、更新 Fairino、切换 DXHand 来源或恢复旧克隆都使用同一条初始化命令。它同时设置父库的子模块 URL 和已存在的子库 origin（含已取消初始化的缓存），按 gitlink 检出，再从该来源取 LFS 文件并校验。本地文件协议许可仅作用于这次定向 Git 操作。在旧克隆上请先运行该命令，再使用递归更新。若提示 LFS 端点不一致，查看子库的 `git lfs env`、`git config --show-origin --get-regexp 'lfs.*url'` 和 `.lfsconfig`，更正旧的覆盖配置后重试。
 
 构建需要 Linux x86_64、Python 3.12（含 venv 和开发头文件）、CMake、C++ 编译器及固定版本的 Python 依赖包。离线安装可通过 `PIP_NO_INDEX=1 PIP_FIND_LINKS=/path/to/wheels bash setup.sh dxhand` 使用预先准备好的 wheel。模型由服务从子模块读取。Manus 许可、库文件校验与安装位置见 [第三方资源与许可](THIRD_PARTY_NOTICES.md#达显灵巧手)。
 

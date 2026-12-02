@@ -254,7 +254,7 @@ def operate(args, kin, stream, connection):
     if args.execute:
         print('所选起始位姿：'+home.get('description', home['name']), flush=True)
         if automatic:
-            print("达显启动会回零；手与双臂就绪后自动对齐跟随。空格或界面按钮暂停，再按恢复。", flush=True)
+            print("请先等达显手完成上电回零。手与双臂就绪后自动对齐跟随。空格或界面按钮暂停，再按恢复。", flush=True)
         else:
             print("即将使能 J1–J20；" + ("先自动回双臂 Home，完成后握 Grip 遥操。" if home_pending else "保持当前姿态，握 Grip 遥操。"), flush=True)
         print("左手 X 双击降低灵敏度、Y 双击提高；右摇杆按压：回 Home（再按中止）；左摇杆按压：校准双臂正前方。", flush=True)

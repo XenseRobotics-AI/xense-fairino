@@ -367,7 +367,8 @@ class TeleopPanel(Gtk.Box):
         if state.get('event') == 'unconfirmed':
             self.gripper_status.set_text('达显退出回执缺失 · 物理下使能需现场核验')
             return
-        phases = {'connecting': '连接中', 'home_reset': '回零复位', 'homing': '回零中',
+        phases = {'connecting': '连接中', 'checking': '检查上电回零状态',
+                  'home_reset': '回零复位', 'homing': '回零中',
                   'holding': '保持', 'tracking': '跟随', 'closed': '已退出'}
         values = []
         for side, h in state.get('hands', {}).items():
@@ -552,7 +553,7 @@ class TeleopPanel(Gtk.Box):
             self.session_target = 'robot'
             self.process.stdin.write(json.dumps({'password': password}) + '\n')
             self.process.stdin.flush()
-            self.status.set_text('等待双手柄数据与达显手回零…' if dxhand else '等待双手柄新鲜数据及 Grip 释放…')
+            self.status.set_text('等待双手柄数据与达显手就绪…' if dxhand else '等待双手柄新鲜数据及 Grip 释放…')
             self.heading_status.set_text('双臂正前方未校准 · 沿用原有追踪方向')
             self.chassis_status.set_text('等待底盘回正并使能；请保持摇杆回中' if self.chassis.get_active()
                                          else '底盘遥操未启用')
@@ -648,7 +649,7 @@ class TeleopPanel(Gtk.Box):
             self.process.stdin.flush()
             if command == 'stop':
                 self.status.set_text('正在停止模型 Demo…' if self.model_demo_selected() else
-                                     '正在等待遥操退出并确认下使能…')
+                                     '正在等待遥操退出和下使能结果…')
         except (OSError, ValueError):
             self.status.set_text('遥操命令管道已关闭，等待退出结果')
 
