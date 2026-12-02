@@ -6,6 +6,8 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL = ROOT / ".local/dxhand"
 VENDOR = ROOT / "third_party/tsensei_retarget"
+if not (VENDOR / "src/hand_profiles.py").is_file():
+    raise ImportError("Initialize third_party/tsensei_retarget as described in README.md")
 sys.path[:0] = [str(VENDOR), str(VENDOR / "src")]
 
 from online_control.online_motion_track.pipeline_v3_2.pipeline import MediaPipeHandPipeline

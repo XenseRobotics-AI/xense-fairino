@@ -10,7 +10,7 @@ import time
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-UPSTREAM = Path.home() / "Olorin/05_DXHand/TsenseIV2C-main"
+UPSTREAM = ROOT / "third_party/tsensei_retarget"
 
 
 def sample(side, index):

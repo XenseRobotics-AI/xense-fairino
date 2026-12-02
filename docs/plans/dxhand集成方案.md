@@ -10,7 +10,7 @@ PICO 遥操界面可选末端：**法兰 / TacCap 夹爪 / 达显灵巧手**。�
 
 ## 已确认的决定
 
-1. **上游使用 `05_DXHand/TsenseIV2C-main`（`cf42047`）**。其右手真机日志使用 `TsenseI_v3_2`、输入 `manus`（`manus_sdk`）和 `manus_metric` 深度。左右手使用同一型号各自的 profile 资源。保留上游的 retarget、Manus 绑定、A3 C++ SDK 1.1.15 原始限位和 Linux 原生驱动。
+1. **上游使用 `05_DXHand/TsenseIV2C-main`（`83e2d43`）**。其右手真机日志使用 `TsenseI_v3_2`、输入 `manus`（`manus_sdk`）和 `manus_metric` 深度。左右手使用同一型号各自的 profile 资源。保留上游的 retarget、Manus 绑定、A3 C++ SDK 1.1.15 原始限位和 Linux 原生驱动。
 
 2. **TCP**：灵巧手不加 TCP，也不标定，遥操控制法兰（`--tcp-tool flange`）。
 3. **跟随方式（仅 `dxhand` 末端）**：启动遥操后，双臂和手指自动同时跟随，不用握 Grip，也不受 Trigger 控制。自动 Home 完成且 PICO 数据新鲜时，双臂以当时的手柄位姿和 TCP 对齐后开始跟随。暂停（界面按钮或空格）、Home、退出、断流时，双臂按现有逻辑保持，手指同时保持；恢复时重新对齐。Manus 数据过期只影响手指。**法兰 / TacCap 末端（单独双臂遥操）的行为完全不变**，仍是握 Grip 跟随、松开保持。
@@ -20,12 +20,12 @@ PICO 遥操界面可选末端：**法兰 / TacCap 夹爪 / 达显灵巧手**。�
 
 | 内容 | 来源 | 处理 |
 |---|---|---|
-| Retargeting + Manus 绑定 + 驱动 + SDK 1.1.15 | `TsenseIV2C-main` | 按运行链路的 import 闭包复制子集到 `third_party/tsensei_retarget/`，保持原目录结构，**不修改上游源码** |
-| Manus SDK 3.1.1 运行库 | `TsenseIV2C-main/vendor/manussdk/` | 专有二进制，不入库；setup 按 `tools/dxhand/manus-runtime.json` 校验库、链接和头文件，在 `.local/dxhand/vendor/manussdk/` 编译绑定 |
+| Retargeting + Manus 绑定 + 驱动 + SDK 1.1.15 | `TsenseIV2C-main` | 以固定提交的 Git 子模块接入 `third_party/tsensei_retarget/`，保持原目录结构，**不修改上游源码** |
+| Manus SDK 3.1.1 运行库 | `TsenseIV2C-main/vendor/manussdk/` | 专有运行库由子模块的 Git LFS 提供；setup 按 `tools/dxhand/manus-runtime.json` 校验库、链接和头文件，在 `.local/dxhand/vendor/manussdk/` 编译绑定 |
 
 - 运行链路：`online_motion_track/manus_source.py`（Manus → 21 点）→ `pipeline_v3_2` / `src/hand_profiles.HandModelSession`（retarget）→ `a32/control.py`（`A32Control`，Ruckig 500 Hz）→ `src/a32_driver`（`A32Device` + `liba32_native`）。
-- 不复制的部分：Web 服务与浏览器 UI、mediapipe/相机、mink/mujoco 碰撞、录制与动作回放、日志，以及预编译的 `bin/` 和 `build-linux/`。
-- `THIRD_PARTY_NOTICES.md` 记录：来源目录、日期、所含 SDK 版本 1.1.15 （未打 CAD 限位补丁）和上游真机记录，以及省略了哪些内容。
+- 服务不加载的部分：Web 服务与浏览器 UI、mediapipe/相机、mink/mujoco 碰撞、录制与动作回放、日志，以及预编译的 `bin/` 和 `build-linux/`。
+- `THIRD_PARTY_NOTICES.md` 记录：来源目录、日期、所含 SDK 版本 1.1.15 （未打 CAD 限位补丁）和上游真机记录及运行依赖。
 
 ## 架构
 

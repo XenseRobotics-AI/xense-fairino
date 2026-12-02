@@ -13,7 +13,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "third_party/tsensei_retarget"
 LOCAL = ROOT / ".local/dxhand"
-UPSTREAM = Path.home() / "Olorin/05_DXHand/TsenseIV2C-main"
 MANIFEST = Path(__file__).with_name("manus-runtime.json")
 
 
@@ -55,7 +54,6 @@ def setup(upstream):
         fcntl.flock(lock, fcntl.LOCK_EX)
         work = Path(directory)
         sdk = work / "manussdk"
-        shutil.copytree(SOURCE / "vendor/manussdk", sdk)
         copy_runtime(upstream / "vendor/manussdk", sdk)
         run(sys.executable, "-m", "venv", LOCAL / "env")
         run(python, "-m", "pip", "install", "numpy==2.4.4", "scipy==1.17.1",
@@ -68,10 +66,28 @@ def setup(upstream):
         run("cmake", "--build", build, "--parallel", "2")
         run("ctest", "--test-dir", build, "--output-on-failure")
 
-        script = LOCAL / "scripts/build_manus.sh"
-        script.parent.mkdir(exist_ok=True)
-        shutil.copyfile(SOURCE / "scripts/build_manus.sh", script)
-        # Build at its final path so the SDK-relative RPATH and CMake cache agree.
+        # Compile pinned binding sources against the verified headers and libraries.
+        # Stage only the runtime layout needed by the extension's relative RPATH.
+        bindings = sdk / "bindings/python"
+        bindings.mkdir(parents=True)
+        for name in ("CMakeLists.txt", "src", "tests"):
+            (bindings / name).symlink_to(SOURCE / "vendor/manussdk/bindings/python" / name)
+        shutil.copytree(SOURCE / "vendor/manussdk/license", sdk / "license")
+        module_dir = sdk / "build/python"
+        pybind_dir = subprocess.check_output([python, "-m", "pybind11", "--cmakedir"], text=True).strip()
+        run("cmake", "-S", bindings, "-B", module_dir, "-DCMAKE_BUILD_TYPE=Release",
+            "-DBUILD_TESTING=ON", f"-Dpybind11_DIR={pybind_dir}", f"-DPython_EXECUTABLE={python}")
+        run("cmake", "--build", module_dir, "--parallel", "2")
+        run("ctest", "--test-dir", module_dir, "--output-on-failure")
+        run(python, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import manus_glove; "
+            "assert hasattr(manus_glove.ManusGlove, 'get_raw_skeleton_snapshot')", module_dir)
+        # Publish the loadable extension without the CMake tree or source links.
+        extension, = module_dir.glob("manus_glove*.so")
+        extension.rename(work / extension.name)
+        shutil.rmtree(sdk / "build")
+        shutil.rmtree(sdk / "bindings")
+        module_dir.mkdir(parents=True)
+        (work / extension.name).rename(module_dir / extension.name)
         installed = LOCAL / "vendor/manussdk"
         installed.parent.mkdir(exist_ok=True)
         previous = work / "previous-sdk"
@@ -79,10 +95,7 @@ def setup(upstream):
             installed.rename(previous)
         try:
             sdk.rename(installed)
-            run("bash", script, python)
         except BaseException:
-            if installed.exists():
-                installed.rename(work / "failed-sdk")
             if previous.exists():
                 previous.rename(installed)
             raise
@@ -93,6 +106,6 @@ def setup(upstream):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--upstream", type=Path, default=UPSTREAM,
-                        help="TsenseIV2C-main source directory (read-only)")
+    parser.add_argument("--upstream", type=Path, default=SOURCE,
+                        help="optional source of hash-checked Manus SDK files (default: pinned submodule)")
     setup(parser.parse_args().upstream.expanduser().resolve())

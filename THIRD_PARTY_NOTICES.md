@@ -13,10 +13,10 @@
 
 ## 达显灵巧手
 
-`third_party/tsensei_retarget/` 的上游是 `05_DXHand/TsenseIV2C-main`，提交
-`cf42047e7dd7e864538b820245aa1ce557c2f50e`。服务使用 `TsenseI_v3_2` 的左右手
+`third_party/tsensei_retarget/` 为 Git 子模块，上游是 `05_DXHand/TsenseIV2C-main`，提交
+`83e2d43fe1bba281952bdbd420e34ede6dd70507`。服务使用 `TsenseI_v3_2` 的左右手
 URDF、21 点标定文件和关节行程映射，输入为 `manus`（`manus_sdk`），深度来源为
-`manus_metric`。上游源码和模型文件逐字节复制，目录内的 Git 换行规则由本仓库维护。
+`manus_metric`。模型、求解器、Manus 输入和 A3 驱动由子模块提供。Fairino 的心跳与下行时限、设备适配和台架例外保留在服务调用层。
 
 上游 2026-11-21 的 `logs/control_sessions/` 中，右手会话 `162842_608456` 使用
 `collision_mode=off`，控制器接受了 6,799 帧，并记录了 USB 下行和遥测。
@@ -28,12 +28,7 @@ A3 C++ SDK 为 1.1.15，源版本 `fd676e5a3296e5e3ada2734d290acc443206e000`，
 使用上游原版行程换算和限位，未应用客户外壳 CAD 限位补丁。
 [SDK 来源及原厂哈希](third_party/tsensei_retarget/vendor/a3-cpp-sdk/sdk-source.json) · [SDK 许可证](third_party/tsensei_retarget/vendor/a3-cpp-sdk/LICENSE)
 
-Manus SDK 为 3.1.1。setup 从只读上游的 `vendor/manussdk/` 提取 Linux x86_64
-运行库、SONAME 链接和头文件，逐项校验后在 `.local/dxhand/` 构建绑定。
-运行库不随仓库分发。[Manus 来源](third_party/tsensei_retarget/vendor/manussdk/UPSTREAM.md) · [许可](third_party/tsensei_retarget/vendor/manussdk/license/license.txt) · [安装清单与 SHA-256](tools/dxhand/manus-runtime.json)
+Manus SDK 为 3.1.1，Linux x86_64 运行库在上游使用 Git LFS。setup 校验清单中的 12 个库文件、链接和头文件，使用固定子模块中的绑定源码编译扩展，并将已验证的依赖、许可和扩展装入 `.local/dxhand/vendor/manussdk/`。A3 原生驱动安装在 `.local/dxhand/lib/`。Fairino 的 Git 历史通过 gitlink 引用该上游版本，访问专有运行库需要获得相应授权及 LFS 对象。
+[Manus 来源](third_party/tsensei_retarget/vendor/manussdk/UPSTREAM.md) · [许可](third_party/tsensei_retarget/vendor/manussdk/license/license.txt) · [安装清单与 SHA-256](tools/dxhand/manus-runtime.json)
 
-省略其他型号的资源、网格、Web 服务与前端、相机与 MediaPipe 推理、Mink/MuJoCo、
-回放入口、日志与录制数据、专有二进制、压缩包、虚拟环境和构建产物。
-控制器及管线强制导入的录制辅助类、坐标变换函数和 A3.0 共享模块随源码保留。
-服务使用碰撞模式 `off`，不启动录制。离线构建测试包括 A3 协议和 Linux 传输；
-依赖 Web bridge 示例的命令测试随该示例省略。
+服务使用上游默认重定向器、碰撞模式 `off`。WebSession 用作离线对照。构建时运行 A3 协议、Linux 传输及 Manus 绑定的离线测试。

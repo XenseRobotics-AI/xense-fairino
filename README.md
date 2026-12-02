@@ -51,6 +51,25 @@ PICO 页的「双臂起始位姿」保留原 Home 为默认，并可选「起始
 
 PICO 页显式勾选夹爪和身体升降后再启动：食指 Trigger 线性控制对应夹爪（松开张开、压到底闭合），Grip 继续控制手臂跟随；右摇杆上下控制标定范围内的竖直升降，回中保持。身体升降复用身体程序的模型和标定，与双臂共用一个二十轴控制实例。命令行对应 `bash run.sh vr --grippers --body-lift`，选项默认关闭，开窗口不会使能。详见 [PICO 说明](scripts/pico4/README.md) 与 [夹爪说明](apps/gripper_control/README.md)。
 
+## 达显灵巧手依赖
+
+`third_party/tsensei_retarget` 是固定到上游提交的子模块。运行服务和构建原生驱动均使用此目录。子模块相对 URL 适用于本地仓库布局：Fairino 来源为 `02_Fairino/fairino-robot-toolkit`，DXHand 来源为同一父目录下的 `05_DXHand/TsenseIV2C-main`。目前只验证了这个本地来源。通过 GitHub 克隆 Fairino 时，请先在该克隆中指定有权访问、含固定提交和 Manus LFS 对象的 DXHand 仓库：
+
+```bash
+git config submodule.third_party/tsensei_retarget.url "$(realpath /path/to/TsenseIV2C-main)"
+```
+
+安装 Git LFS，并在仓库根目录执行以下命令。本地可信来源需要单次允许文件传输。更新 Fairino 后同样执行这组命令，可使子模块和本地扩展一起更新到对应版本。
+
+```bash
+git -c protocol.file.allow=always submodule update --init -- third_party/tsensei_retarget
+git -C third_party/tsensei_retarget lfs pull
+bash setup.sh dxhand
+.local/dxhand/env/bin/python tools/dxhand/check_retarget.py
+```
+
+构建需要 Linux x86_64、Python 3.12（含 venv 和开发头文件）、CMake、C++ 编译器及固定版本的 Python 依赖包。离线安装可通过 `PIP_NO_INDEX=1 PIP_FIND_LINKS=/path/to/wheels bash setup.sh dxhand` 使用预先准备好的 wheel。模型由服务从子模块读取。Manus 许可、库文件校验与安装位置见 [第三方资源与许可](THIRD_PARTY_NOTICES.md#达显灵巧手)。
+
 ## 统一底盘与里程计配置
 
 新底盘程序只使用 `eight_dof_chassis_controller`，原始里程计固定为 `/eight_dof_chassis_controller/odom`。第一次使用前需要迁移机器人配置；默认命令仅预览，`--execute` 才写入，均不重启驱动、不使能：
