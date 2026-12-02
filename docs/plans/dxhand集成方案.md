@@ -94,3 +94,13 @@ PICO ──> vr_client（现有 450–500 Hz 主循环，不做 I/O）
 **阶段 4：真机（用户在场）**
 1. 先用法兰模式，双臂和双手低速试；
 2. 再换 `fairino_qp`。
+
+## 子模块迁移验证（2026-12-02）
+
+Fairino `feat/dx-hand` 在 `4a2f020344840980e37e6c944f4b936e507aa563` 将原目录替换为 gitlink。起点 `c62259e` 只有 `third_party/fairino_ik` 一个子模块。其指针仍为 `5b449b167f6752aa03be200bb9e0a1bf11951bc9`。
+
+- **差异审计**。对照旧目录 88 个 Git blob，旧上游 `cf42047` 有 87 个内容和模式均一致，余项为 Fairino 保护换行的 `.gitattributes`。与固定提交 `83e2d43fe1bba281952bdbd420e34ede6dd70507` 比较，80 个内容相同，另有属性文件、Manus 输入、pipeline、hand_profiles、Manus CMake 和三个绑定源文件共 8 处差异。采用固定提交中的实现。原有左右手模型和标定相同，服务继续使用默认重定向器。Fairino 独有的心跳、下行截止、断流保持和右手台架补偿在 `scripts/dxhand/hand.py` 与 `tools/dxhand/transport.cpp` 中由调用者保有。
+- **干净克隆**。从本地 Fairino 仓库新克隆，在其中执行 README 的子模块初始化步骤，无需覆盖 URL，检出无尾缀上游的固定 SHA。`git ls-tree HEAD third_party/tsensei_retarget` 显示 `160000 commit 83e2d43…`，`git submodule status` 无偏移。只初始化 DXHand，随后 `git lfs fsck` 和 12 项安装清单的 SHA-256 与链接检查通过。
+- **共享交付边界**。无尾缀上游的本地 main 已包含该提交，未配置远端。临时克隆切换为实际 Fairino GitHub origin 后，单独执行 `git submodule init` 所登记的 URL 为 `https://github.com/05_DXHand/TsenseIV2C-main`。这是 Git 根据父库 URL 算出的字符串，其归属与可取性均未验证。GitHub 克隆须按 README 显式指定经确认的来源。共享交付还需要拥有访问权限的上游 Git 来源和完整的 Git LFS 对象。仅有 Fairino 源码压缩包不足以安装。
+- **构建与加载**。本机 Linux x86_64 和 Python 3.12 从空的 `.local/dxhand` 执行 `bash setup.sh dxhand`，从包索引安装固定版本的 wheel。A3 协议、伪终端传输、Manus 快照及生命周期共 4 项 CTest 通过。检查 Python 模块的 `__file__` 和 profile 路径，求解器、驱动、控制模块和左右手 URDF 均来自子模块。Manus 扩展及其链接的厂商库从 `.local/dxhand/vendor/manussdk` 加载。
+- **调用验证**。`.local/dxhand/env/bin/python tools/dxhand/check_retarget.py` 分别调用服务和独立解释器中的上游 WebSession，双手共 256 帧、每帧 20 关节，最大绝对差为 0 rad。`bash tests/run_tests.sh` 退出 0，1,594 项中 1,441 项通过，153 项按环境条件跳过。DXHand 的 20 项全部通过，包括 PICO 客户端、模拟 Manus 和伪 USB 的端到端链路。未接触实机，真实 USB 时序、载荷和现场手套标定仍需台架验证。
