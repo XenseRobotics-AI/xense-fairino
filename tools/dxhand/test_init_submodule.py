@@ -34,7 +34,9 @@ class InitSubmoduleTests(unittest.TestCase):
         self.git(self.source, "commit", "-qm", "Old pin")
         self.old = self.git(self.source, "rev-parse", "HEAD")
         (self.source / "new.py").write_bytes(b"upstream\n")
-        self.git(self.source, "add", "new.py")
+        (self.source / "incoming").mkdir()
+        (self.source / "incoming/file").write_text("new child")
+        self.git(self.source, "add", "new.py", "incoming/file")
         self.git(self.source, "commit", "-qm", "New pin")
         self.pin = self.git(self.source, "rev-parse", "HEAD")
         tools = self.kit / "tools/dxhand"
@@ -50,8 +52,8 @@ class InitSubmoduleTests(unittest.TestCase):
     def git(repo, *args):
         return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
 
-    def initialize(self, *, error=None, **env):
-        result = subprocess.run(["bash", "tools/dxhand/init_submodule.sh", self.source],
+    def initialize(self, *, error=None, source=None, **env):
+        result = subprocess.run(["bash", "tools/dxhand/init_submodule.sh", source or self.source],
                                 cwd=self.kit, env={**os.environ, **env, "GIT_ALLOW_PROTOCOL": "file"},
                                 capture_output=True, text=True)
         if error:
@@ -84,6 +86,34 @@ class InitSubmoduleTests(unittest.TestCase):
         draft.rename(self.source.parent / "saved-draft")
         self.initialize()
         self.assertEqual(cache.read_bytes(), b"unrelated")
+
+    def test_staged_file_and_directory_conflicts_before_source_switch(self):
+        self.initialize()
+        self.git(self.child, "checkout", "-q", "--detach", self.old)
+        other_source = self.source.parent / "alternate.git"
+        self.git(self.kit, "clone", "-q", "--bare", str(self.source), str(other_source))
+        exclude = Path(self.git(self.child, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
+        with exclude.open("a") as stream:
+            stream.write("\n*.log\n")
+        (self.child / "new.py").mkdir()
+
+        def state(repo):
+            index = Path(self.git(repo, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+            key = f"submodule.{MODULE}.url" if repo == self.kit else "remote.origin.url"
+            return self.git(repo, "rev-parse", "HEAD"), index.read_bytes(), self.git(repo, "config", key)
+
+        for name in ("new.py/note.txt", "new.py/note.log", "incoming"):
+            draft = self.child / name
+            draft.write_bytes(b"local draft")
+            flags = ["-f"] if draft.suffix == ".log" else []
+            self.git(self.child, "add", *flags, "--", name)
+            parent, child = state(self.kit), state(self.child)
+            self.initialize(error=name, source=other_source)
+            self.assertEqual(state(self.kit), parent)
+            self.assertEqual(state(self.child), child)
+            self.assertEqual(draft.read_bytes(), b"local draft")
+            self.git(self.child, "restore", "--staged", "--", name)
+            draft.unlink()
 
     def test_local_sdk_deletion_or_edit_preserves_index_and_worktree(self):
         self.initialize()

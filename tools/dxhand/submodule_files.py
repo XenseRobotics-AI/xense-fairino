@@ -46,6 +46,13 @@ def check_payloads(module, ref, objects, *, allow_pointers):
             raise SystemExit(f"DXHand SDK file differs from its pinned SHA-256: {name}")
 
 
+def check_path_conflicts(local_paths, target_files, message):
+    target_dirs = {parent for path in target_files for parent in path.parents}
+    for path in local_paths:
+        if path in target_files or path in target_dirs or any(parent in target_files for parent in path.parents):
+            raise SystemExit(f"{message}: {path}")
+
+
 def preflight(module, source, pin, target_sdk):
     if module.is_symlink() or (module / ".git").is_symlink():
         raise SystemExit(f"Preserve the symbolic link at the DXHand worktree or .git path: {module}")
@@ -62,22 +69,16 @@ def preflight(module, source, pin, target_sdk):
     if head != pin:
         old, new = tree(module, head), tree(source, pin)
         protected.update(name for name in old.keys() | new.keys() if old.get(name) != new.get(name))
-        new_dirs = {parent for path in new for parent in path.parents}
         # Without --exclude-standard Git also lists ignored local files.
-        for record in git(module, "ls-files", "--others", "-z").split(b"\0"):
-            if record:
-                path = Path(os.fsdecode(record))
-                if path in new or path in new_dirs or any(parent in new for parent in path.parents):
-                    raise SystemExit(f"DXHand checkout would overwrite an untracked or ignored path: {path}")
+        others = git(module, "ls-files", "--others", "-z").split(b"\0")
+        untracked = (Path(os.fsdecode(name)) for name in others if name)
+        check_path_conflicts(untracked, new, "DXHand checkout would overwrite an untracked or ignored path")
 
     # Porcelain XY records cover both staged and unstaged edits. Disable the
     # optional index refresh on disk so even a refused operation leaves it intact.
     changes = git(module, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no")
-    for record in changes.split(b"\0"):
-        if record:
-            name = Path(os.fsdecode(record[3:]))
-            if name in protected:
-                raise SystemExit(f"Preserve local changes before DXHand initialization: {name}")
+    edited = (Path(os.fsdecode(record[3:])) for record in changes.split(b"\0") if record)
+    check_path_conflicts(edited, protected, "Preserve local changes before DXHand initialization")
     check_payloads(module, head, old_sdk, allow_pointers=True)
 
 
