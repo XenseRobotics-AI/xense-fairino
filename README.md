@@ -53,7 +53,7 @@ PICO 页显式勾选夹爪和身体升降后再启动：食指 Trigger 线性控
 
 ## 达显灵巧手依赖
 
-`third_party/tsensei_retarget` 的 Git 提交由父库固定。共享 Git/LFS 地址待上游确认，首次克隆 Fairino 时请用普通 `git clone`，然后显式选择有权使用且包含该提交和 LFS 对象的本地 DXHand 仓库。直接初始化尚未配置来源的 DXHand 会提示 `No url found`。先安装 Git LFS，再从 Fairino 根目录运行：
+`third_party/tsensei_retarget` 的 Git 提交由父库固定。共享 Git/LFS 地址待上游确认，首次克隆 Fairino 时请用普通 `git clone`，然后显式选择有权使用且包含该提交和 LFS 对象的本地 DXHand 仓库。直接初始化尚未配置来源的 DXHand 会提示 `No url found`。本机需有 Git LFS 和 Python 3。从 Fairino 根目录运行：
 
 ```bash
 bash tools/dxhand/init_submodule.sh /path/to/TsenseIV2C-main
@@ -62,6 +62,8 @@ bash setup.sh dxhand
 ```
 
 首次安装、更新 Fairino、切换 DXHand 来源或恢复旧克隆都使用同一条初始化命令。它同时设置父库的子模块 URL 和已存在的子库 origin（含已取消初始化的缓存），按 gitlink 检出，再从该来源取 LFS 文件并校验。本地文件协议许可仅作用于这次定向 Git 操作。在旧克隆上请先运行该命令，再使用递归更新。若提示 LFS 端点不一致，查看子库的 `git lfs env`、`git config --show-origin --get-regexp 'lfs.*url'` 和 `.lfsconfig`，更正旧的覆盖配置后重试。
+
+初始化前请结束正在修改子库文件的操作。若取消初始化后的目录仍有草稿、目标提交会覆盖本地文件（包括忽略文件），或 SDK 文件有暂存、修改、删除，脚本会列出冲突路径并停止。先自行保留或处理该路径，再重跑同一命令。初始化时会取回固定提交需要的 Manus LFS 文件，逐个核对工作树实体的 SHA-256；本次下载范围独立于本机的 LFS include/exclude 设置。
 
 构建需要 Linux x86_64、Python 3.12（含 venv 和开发头文件）、CMake、C++ 编译器及固定版本的 Python 依赖包。离线安装可通过 `PIP_NO_INDEX=1 PIP_FIND_LINKS=/path/to/wheels bash setup.sh dxhand` 使用预先准备好的 wheel。模型由服务从子模块读取。Manus 许可、库文件校验与安装位置见 [第三方资源与许可](THIRD_PARTY_NOTICES.md#达显灵巧手)。
 

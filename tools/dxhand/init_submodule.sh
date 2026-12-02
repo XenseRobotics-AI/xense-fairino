@@ -15,14 +15,14 @@ pin=$(git rev-parse ":$module")
 git --git-dir="$source_git" cat-file -e "$pin^{commit}" || die "DXHand source lacks the pinned commit $pin"
 [[ $(git ls-remote --get-url "$source_dir") == "$source_dir" ]] || die "Git rewrites the selected DXHand path"
 
+check_files() { python3 tools/dxhand/submodule_files.py "$1" "$module" "$source_git" "$pin"; }
+check_files preflight
+
 # A deinitialized submodule still has its own remote in .git/modules.
 module_git=$(git rev-parse --path-format=absolute --git-path "modules/$module")
 if [[ -e "$module/.git" ]]; then module_git=$(git -C "$module" rev-parse --absolute-git-dir); fi
-git config --local "submodule.$module.url" "$source_dir"
-[[ $(git config --get "submodule.$module.url") == "$source_dir" ]] || die "Unexpected parent submodule URL"
 
-check_source() {
-    [[ $(git "$@" remote get-url origin) == "$source_dir" ]] || die "Unexpected DXHand origin"
+check_endpoint() {
     local endpoints
     endpoints=$(git "$@" lfs env | sed -nE 's/^Endpoint( \(origin\))?=(.*) \(auth=[^)]*\)$/\2/p')
     [[ -n "$endpoints" ]] || die "Cannot determine the Git LFS endpoint"
@@ -31,6 +31,20 @@ check_source() {
     done <<< "$endpoints"
 }
 
+check_source() {
+    [[ $(git "$@" remote get-url origin) == "$source_dir" ]] || die "Unexpected DXHand origin"
+    check_endpoint "$@"
+}
+
+if [[ -d "$module_git" ]]; then
+    if [[ ! -e "$module/.git" && -f "$module_git/index" ]]; then
+        git --git-dir="$module_git" diff --quiet --cached HEAD -- || die "Preserve staged changes in the cached DXHand index before initialization"
+    fi
+    # Inspect the proposed origin with Git LFS before persisting either URL.
+    check_endpoint --git-dir="$module_git" -c "remote.origin.url=$source_dir"
+fi
+git config --local "submodule.$module.url" "$source_dir"
+[[ $(git config --get "submodule.$module.url") == "$source_dir" ]] || die "Unexpected parent submodule URL"
 if [[ -d "$module_git" ]]; then
     git --git-dir="$module_git" remote set-url origin "$source_dir"
     check_source --git-dir="$module_git"
@@ -42,8 +56,12 @@ fi
 
 # On first clone Git creates origin from the checked parent URL. Delay LFS
 # transfers until the checked-out revision's effective endpoint is available.
+if [[ -e "$module/.git" && $(git -C "$module" rev-parse HEAD) != "$pin" ]]; then
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$module" checkout --no-recurse-submodules --no-overwrite-ignore --detach "$pin"
+fi
 GIT_ALLOW_PROTOCOL=file GIT_LFS_SKIP_SMUDGE=1 git submodule update --init --checkout --no-fetch -- "$module"
 check_source -C "$module"
 [[ $(git -C "$module" rev-parse HEAD) == "$pin" ]] || die "DXHand checkout differs from the gitlink"
-git -C "$module" -c lfs.remote.autodetect=false -c lfs.remote.searchall=false lfs pull origin
-git -C "$module" lfs fsck
+git -C "$module" -c lfs.remote.autodetect=false -c lfs.remote.searchall=false lfs pull --include="vendor/manussdk/**" --exclude="" origin
+check_files verify
+git -C "$module" -c lfs.fetchinclude= -c lfs.fetchexclude= lfs fsck "$pin"
