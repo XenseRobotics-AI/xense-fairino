@@ -38,6 +38,8 @@ HOME_RETURN_DEG_S = 30.
 ARM_STEP_DEG_S = 360.
 W_MM, W_DEG = 30., 8.
 SPEED_DEG_S, ACCEL_DEG_S2 = 5., 10.
+PULLBACK_MM = 5.  # Ignore small changes of the fixed-base TCP target.
+ELBOW_HOME_BAND_DEG = 5.
 MAX_DT, RESTART_GAP = .020, .25
 HEIGHT_MARGIN = .5
 PROBE_STEP_DEG = .01
@@ -68,6 +70,11 @@ def _tool_signature(config):
 def _cost(error):
     mm, deg = error
     return (mm/1000.)**2 + math.radians(deg)**2
+
+
+def _goals_reached(result, goals):
+    return all(mm <= POSITION_MM and deg <= ORIENTATION_DEG
+               for mm, deg in (result['errors_mm_deg'][side] for side in goals))
 
 
 def _worse_than(error, reference):
@@ -139,6 +146,7 @@ class BodyPath:
         self.coord_max = self.upper.copy()
         self.coord_min[0] = math.degrees(self.at_height(self.upper[0], pitch, yaw, q)[0][18])
         self.coord_max[0] = math.degrees(self.at_height(self.lower[0], pitch, yaw, q)[0][18])
+        self.start_coords = np.array([math.degrees(q[18]), pitch, yaw])
         # Pitch and knee acceleration share the J18 budget. Keep a margin for
         # the curvature of q(knee) and the final joint-speed scaling.
         knee_share = min(.9, .45/max(slopes))
@@ -303,6 +311,7 @@ class FairinoQPIK:
         self.last_time = None
         self.velocity = np.zeros(3)
         self.last_q = self.coords = None
+        self.pullback = {}
 
     def start_path(self, hardware):
         """Verify the activated controller's hold before releasing the enable handshake."""
@@ -351,9 +360,9 @@ class FairinoQPIK:
     def _direction(self, coords, q, arms, goals, fk=None):
         fk = _CycleFK(self) if fk is None else fk
         desired = np.zeros(3)
-        errors = [arms['errors_mm_deg'][side] for side in goals]
-        if all(mm <= POSITION_MM and deg <= ORIENTATION_DEG for mm, deg in errors):
+        if _goals_reached(arms, goals):
             return desired
+        errors = [arms['errors_mm_deg'][side] for side in goals]
         gain = min(1., max(max(mm/W_MM, deg/W_DEG) for mm, deg in errors))
         best = arms['q'].copy()
         for side in ARMS.keys()-goals.keys():
@@ -366,6 +375,54 @@ class FairinoQPIK:
         probe = np.clip(coords + direction*(PROBE_STEP_DEG/SPEED_DEG_S),
                         self.path.coord_min, self.path.coord_max)
         return direction if self._descends(goals, best, q, self.path.joints(probe, best), fk) else desired
+
+    def _pulling_back(self, goals):
+        # World X is forward. Remember direction across stationary samples,
+        # but drop it when that hand releases or starts reaching forward again.
+        active = {}
+        for side, goal in goals.items():
+            x = goal[0, 3]
+            extreme, inward = self.pullback.get(side, (x, False))
+            extreme = min(extreme, x) if inward else max(extreme, x)
+            if abs(x-extreme) >= PULLBACK_MM:
+                extreme, inward = x, not inward
+            active[side] = extreme, inward
+        self.pullback = active
+        return any(inward for _, inward in active.values())
+
+    def _return_step(self, coords, velocity, q, arms, goals, dt):
+        # Keep Cartesian tracking first. The least-bent engaged elbow controls
+        # the blend, using the selected Home preset for each side.
+        if not _goals_reached(arms, goals):
+            return None
+        flex = min(math.degrees(arms['q'][ARM_SLICE[s]][3] - self.home[ARM_SLICE[s]][3])
+                   for s in goals)
+        blend = min(1., max(0., 1. + flex/ELBOW_HOME_BAND_DEG))
+        delta = self.path.start_coords - coords
+        distance = max(abs(delta))
+        if not blend or distance <= BODY_EPS:
+            return None
+        # A one-second time constant slows the return near the start posture.
+        desired = delta * (blend * min(1., SPEED_DEG_S / distance))
+        step = self.path.advance(coords, velocity, desired, dt, q)
+        candidate = step[2]
+        if np.array_equal(q[AXES], candidate[AXES]):
+            return None
+        result = self._solve_arms(self._all_goals(goals, candidate), candidate, dt)
+        if _goals_reached(result, goals) and self._collision_free(candidate, result, goals):
+            return step, result
+        return None
+
+    def _collision_free(self, q, result, goals):
+        final_q = q.copy()
+        for side in goals:
+            arm = ARM_SLICE[side]
+            final_q[arm] = result['q'][arm]
+        if np.array_equal(final_q[:14], result['q'][:14]):
+            return result['collision_free']
+        # An inactive arm retains its command even when both arms were solved.
+        hold = self.solver.solve_arms(self._all_goals({}, final_q), final_q, max_iterations=1)
+        return hold['collision_free'] and np.array_equal(hold['q'], final_q)
 
     def _verified(self, kin, side, q, reported, world_from_dh, fk):
         target = check_arm_limits(q.tolist())
@@ -430,6 +487,7 @@ class FairinoQPIK:
         if restart:
             coords = self.path.coordinates(q)
             velocity = np.zeros(3)
+            self.pullback.clear()
         else:
             q[AXES] = self.last_q[AXES]
             coords, velocity = self.coords, self.velocity
@@ -446,31 +504,27 @@ class FairinoQPIK:
         goals = {s: WORLD_FROM_V[s] @ np.asarray(value, dtype=float) for s, value in goals.items()}
         arms = self._solve_arms(self._all_goals(goals, q), q, dt)
         fk = _CycleFK(self)
-        desired = self._direction(coords, q, arms, goals, fk) if dt else np.zeros(3)
-        next_state = self.path.advance(coords, velocity, desired, dt, q)
-        if np.any(desired):
-            # Boundary braking and per-axis acceleration limits can rotate the
-            # filtered step. Certify its extra motion relative to pure braking.
-            braking = self.path.advance(coords, velocity, np.zeros(3), dt, q)
-            if not self._descends(goals, arms['q'], braking[2], next_state[2], fk):
-                next_state = braking
-        coords, velocity, new_q = next_state
-        if not np.array_equal(q[AXES], new_q[AXES]):
-            arms = self._solve_arms(self._all_goals(goals, new_q), new_q, dt)
+        returning = self._pulling_back(goals) and dt > 0.
+        recentered = self._return_step(coords, velocity, q, arms, goals, dt) if returning else None
+        if recentered is not None:
+            (coords, velocity, new_q), arms = recentered
+        else:
+            desired = self._direction(coords, q, arms, goals, fk) if dt else np.zeros(3)
+            next_state = self.path.advance(coords, velocity, desired, dt, q)
+            if np.any(desired):
+                # Boundary braking and per-axis acceleration limits can rotate the
+                # filtered step. Certify its extra motion relative to pure braking.
+                braking = self.path.advance(coords, velocity, np.zeros(3), dt, q)
+                if not self._descends(goals, arms['q'], braking[2], next_state[2], fk):
+                    next_state = braking
+            coords, velocity, new_q = next_state
+            if not np.array_equal(q[AXES], new_q[AXES]):
+                arms = self._solve_arms(self._all_goals(goals, new_q), new_q, dt)
         world = fk.world(new_q)
         _assert_fk(world, rigid_transform(self.solver.body_frame(new_q), 1e-6), '躯干')
         entries = {s: self._entry(kin, s, goals[s], arms, new_q, world @ self.body_from_dh[s], fk)
                    for s in goals}
-        final_q = new_q.copy()
-        for s, entry in entries.items():
-            final_q[ARM_SLICE[s]] = entry['target']
-        if np.array_equal(final_q[:14], arms['q'][:14]):
-            clear = arms['collision_free']
-        else:
-            # An inactive arm retains its command even when both arms were solved.
-            hold = self.solver.solve_arms(self._all_goals({}, final_q), final_q, max_iterations=1)
-            clear = hold['collision_free'] and np.array_equal(hold['q'], final_q)
-        if not clear:
+        if recentered is None and not self._collision_free(new_q, arms, goals):
             raise ValueError('Fairino QP 最终姿态未通过机身避障检查')
         packet = self.checked_packet(hw, entries, new_q, sequence, stamp)
         self.last_time, self.coords, self.velocity, self.last_q = now, coords, velocity, new_q

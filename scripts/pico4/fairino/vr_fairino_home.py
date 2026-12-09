@@ -97,7 +97,6 @@ class FairinoHomeMotion:
             return packet
 
         q = np.array(finite_vector(hw['command_position'], 20, 'Home 当前指令'), dtype=float)
-        current = q[AXES].copy()
         path = backend.path
         path.coordinates(q)
         u = min(1., (now-self.started)/self.duration)
@@ -107,7 +106,10 @@ class FairinoHomeMotion:
             s = u**3 * (10.+u*(-15.+6.*u))
             q[AXES] = path.joints(self.start+s*(self.end-self.start), q)[AXES]
         limit = math.radians(TORSO_RETURN_DEG_S)*(now-self.last_sample) + ROUNDING_RAD
-        if any(max(abs(q[AXES]-reference)) > limit for reference in (current, self.last_target)):
+        # Hardware can echo one command across several planning cycles. Check
+        # the command rate on the planning clock; checked_packet separately
+        # bounds displacement from the echoed command and checks the body path.
+        if max(abs(q[AXES]-self.last_target)) > limit:
             raise ValueError('躯干 Home 指令超出本周期限速')
         path.coordinates(q)
 

@@ -132,6 +132,42 @@ class NativeTests(unittest.TestCase):
         self.assertGreater(max(abs(prev_v)),.001)
 
     @native_case
+    def test_pullback_recenters_at_home_with_reachable_hand_targets(self):
+        self.ik.start_path(self.hw)
+        path = self.ik.path
+        coords = path.start_coords.copy()
+        coords[1] += 4.
+        q = path.joints(coords, self.q)
+        q[10] = self.ik.home[10] - math.radians(20.)
+        goals = {s: WORLD_FROM_V[s].T @ self.ik.solver.forward(s, q) for s in WORLD_FROM_V}
+
+        def tick(sides):
+            self.hw.update(position=q.tolist(), command_position=q.tolist())
+            self.t += .01
+            packet = self.send({s: goals[s] for s in sides})
+            for s, entry in packet['arms'].items():
+                self.assertTrue(entry['native_ik']['success'])
+                begin = 0 if s == 'left' else 7
+                q[begin:begin+7] = entry['target']
+            torso = np.array(packet['torso']['target'])
+            self.assertLessEqual(max(abs(np.degrees(torso - q[AXES]))), .05 + 1e-8)
+            q[AXES] = torso
+
+        start = q[AXES].copy()
+        for _ in range(50):
+            tick(('left', 'right'))
+            goals['left'][:3, 3] += WORLD_FROM_V['left'][:3, :3].T @ [-.2, 0., 0.]
+        # The other engaged arm is extended. Once it releases, the pulling
+        # hand can track while the torso returns and the idle arm stays held.
+        np.testing.assert_array_equal(q[AXES], start)
+        held = q[7:14].copy()
+        for _ in range(100):
+            tick(('left',))
+        self.assertLess(path.coordinates(q)[1], coords[1] - 1.)
+        self.assertLess(math.degrees(q[3]), 100.)
+        np.testing.assert_array_equal(q[7:14], held)
+
+    @native_case
     def test_dt_cap_restart_and_path_not_redefined(self):
         self.send()
         self.ik.velocity[2] = 4.

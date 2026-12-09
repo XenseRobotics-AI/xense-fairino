@@ -97,6 +97,30 @@ class HomeTests(unittest.TestCase):
                 motion.request(e.kin, hw, stamp, 11, stamp)
 
     @isolated
+    def test_torso_finishes_with_47_hz_feedback_at_200_hz_command_rate(self):
+        e, start = self.torso_phase()
+        motion = e.home_motion
+        hw = e.hardware()
+        target = np.array(hw['command_position'])[AXES]
+        next_feedback = start + 1/47
+        for i in range(1, 1001):
+            now = start + i/200
+            if now >= next_feedback:
+                for key in ('command_position', 'position'):
+                    for axis, value in zip(AXES, target.tolist()):
+                        hw[key][axis] = value
+                next_feedback += 1/47
+            if motion.complete(hw, now):
+                break
+            packet = motion.request(e.kin, hw, now, i, now)
+            following = np.array(packet['torso']['target'])
+            self.assertLessEqual(max(abs(np.degrees(following-target)))*200, TORSO_RETURN_DEG_S+1e-8)
+            target = following
+        else:
+            self.fail('47 Hz 指令反馈下躯干未能回到 Home')
+        np.testing.assert_array_equal(target, e.native.path.start_target)
+
+    @isolated
     def test_skips_torso_without_path_or_displacement(self):
         e = DemoEngine(ik_backend='fairino_qp')
         for create_path in (False, True):
