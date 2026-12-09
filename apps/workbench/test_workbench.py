@@ -153,8 +153,8 @@ class ModelTests(unittest.TestCase):
         model = RobotModel()
         hardware = {'joint_names':[f'j{i}' for i in range(1,21)], 'position':[.1]*14+[9.]*6}
         positions = model.measured_positions(hardware)
-        self.assertEqual(len(positions), 17)
-        self.assertNotIn('j15', positions)
+        self.assertEqual(len(positions), 18)
+        self.assertEqual(positions['j15'], hardware['position'][14])
         self.assertNotIn('j16', positions)
         self.assertNotIn('j17', positions)
         self.assertEqual(positions['j14'], .1)
@@ -172,7 +172,7 @@ class ModelTests(unittest.TestCase):
         demo = model.measured_positions(hardware, demo=True)
         self.assertEqual(set(demo)-set(default), {'j16', 'j17'})
         self.assertEqual(default, {k: demo[k] for k in default})
-        self.assertNotIn('j15', demo)
+        self.assertEqual(demo['j15'], q[14])
         for number, angle in zip(range(20, 15, -1), torso_angles(q, math.radians(model.body.neutral)), strict=True):
             self.assertEqual(demo[f'j{number}'], angle)
 

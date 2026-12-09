@@ -33,6 +33,7 @@ from vr_lift_presets import HIGH_PERCENT, HOLD_SECONDS, LOW_PERCENT, SPEED_DEG_S
 from vr_input import Clutch, Stream, MAPPING_ID, POSE_FRAMES, controller_sides, rotation_mapping
 from vr_controls import JoystickControls, sensitivity_step
 from vr_heading import heading_alignment
+from vr_head import HeadStick
 from vr_home import DEFAULT_HOME, load_home, HomeMotion, HOME_PRESETS, resolve_home
 from vr_timing import Timing, Deadline, RateMeter, add_timing_arguments
 from mounts import tcp_in_chest
@@ -54,7 +55,7 @@ def remote_command(args):
     require_robot_backend(getattr(args, 'ik_backend', 'vendor'))
     bundle = {name: (SHARED/(name+".py")).read_text() for name in ("wrist_guard", "probe_core", "robot_probe")}
     bundle.update({name: (TCP/(name+".py")).read_text() for name in ("tcp_core", "tool_frames", "tcp_frames", "tcp_jog", "tcp_robot")})
-    bundle.update({name: (HERE/(name+".py")).read_text() for name in ("vr_timing", "rd53", "vr_core", "vr_link_check", "vr_robot")})
+    bundle.update({name: (HERE/(name+".py")).read_text() for name in ("vr_timing", "rd53", "vr_head", "vr_core", "vr_link_check", "vr_robot")})
     bundle['body_core'] = (SHARED/'body_control/body_core.py').read_text()
     bundle['vr_lift'] = (HERE/'vr_lift.py').read_text()
     bundle['vr_lift_presets'] = (HERE/'vr_lift_presets.py').read_text()
@@ -84,7 +85,7 @@ def remote_command(args):
         argv.extend(['--body-lift', '--body-config-json', json.dumps(config)])
     modules = ('wrist_guard', 'probe_core', 'robot_probe', 'tcp_core', 'tool_frames', 'tcp_frames',
                'tcp_jog', 'tcp_robot', 'body_core', 'vr_lift', 'vr_lift_presets', 'vr_timing', 'rd53',
-               'vr_core', 'vr_link_check')
+               'vr_head', 'vr_core', 'vr_link_check')
     if deploy_monitor:
         modules += ('fairino_wrist_motion',)
     loader = ("import base64,zlib,json,sys,types;"
@@ -193,6 +194,7 @@ def operate(args, kin, stream, connection):
     manual_hold = False
     last_input_time = last_tick = None
     whole_body = ik_backend == 'fairino_qp'
+    head_stick = HeadStick() if whole_body else None
     # Existing direct callers may still supply the old vendor-only namespace.
     # The CLI explicitly selects native by default. Both C++ backends load
     # before opening PICO or the robot connection, and share continuous input.
@@ -263,6 +265,8 @@ def operate(args, kin, stream, connection):
         if chassis:
             print(f'底盘将回正并使能：{CHASSIS_DIRECTIONS[control_mode]}；'
                   f'最高 {args.chassis_linear:g} m/s、{args.chassis_angular:g} rad/s。回中停止，暂停后先回中。', flush=True)
+        if head_stick:
+            print('右摇杆上推头向左转，下推向右转；回中保持，无需握 Grip。', flush=True)
         if lift_input:
             print(f'右摇杆持续推 {HOLD_SECONDS:g} 秒：上→高位{HIGH_PERCENT:g}%，下→下位{LOW_PERCENT:.1f}%；'
                   f'关节速度上限 {SPEED_DEG_S:g}°/s。触发后回中继续到位，暂停/Home可中止；完成后先回中再触发。', flush=True)
@@ -590,6 +594,15 @@ def operate(args, kin, stream, connection):
                                     and not home_pending and home_motion is None and not stop_reason)
             if chassis is not None:
                 chassis.update(frame, auxiliary_active)
+            if head_stick is not None:
+                head = head_stick.update(frame, auxiliary_active, time.monotonic())
+                if head is not None:
+                    if outgoing is None:
+                        sequence += 1
+                        outgoing = dict(kind=KIND, model=MODEL_ID, id=sequence, created=status['stamp'],
+                                        arms={}, tool_id=packet_tool_id(kin), ik_backend='fairino_qp')
+                        targets_rate.mark(now)
+                    outgoing = {**outgoing, 'head_yaw': head}
             if lift_input is not None:
                 right = frame.get('right', {}) if frame else {}
                 lift_session_active = (auxiliary_active and right.get('joystick_available', False)

@@ -16,6 +16,8 @@ from vr_core import validate, direct_positions, KIND, LIFT_MODE, TORSO_JOINTS, r
 from body_core import BodyModel
 from vr_lift import lift_axis, DEADBAND
 from vr_lift_presets import PresetLiftPlanner
+from vr_head import HeadYaw
+from rd53 import HEAD_LIMIT_RAD
 from vr_timing import Timing, Deadline, RateMeter, add_timing_arguments
 from tool_frames import tool_config, validate_runtime
 
@@ -107,12 +109,22 @@ class VRProbe(TCPProbe):
 
     def guard(self, link=True, cancel=True):
         if getattr(self, 'body', None) is not None and self.session_enabled and self.hw:
-            for j in TORSO_JOINTS:
+            for j in (15, *TORSO_JOINTS):
                 if abs(math.degrees(self.hw['velocity'][j-1])) > TORSO_FEEDBACK_DEG_S:
-                    reason = f'J{j} 躯干实测速度超过 {TORSO_FEEDBACK_DEG_S:g}°/s'
+                    reason = f'J{j} {"头部" if j == 15 else "躯干"}实测速度超过 {TORSO_FEEDBACK_DEG_S:g}°/s'
                     self.emit(fault_snapshot=dict(reason=reason, stamp=time.monotonic(), hardware=self.hw))
                     raise RuntimeError(reason)
         rp.Probe.guard(self, link, cancel)
+        stopping = getattr(self, 'head_stop_published', None)
+        if stopping is not None:
+            target = self.hold_positions[14]
+            if (self.hw_time > stopping and abs(self.hw['command_position'][14]-target) <= HOLD_COMMAND_TOLERANCE_RAD
+                    and abs(self.hw['position'][14]-target) <= math.radians(.3)
+                    and abs(self.hw['velocity'][14]) <= STOP_SPEED_RAD_S):
+                self.head_stop_published = None
+                self.moving_joints.remove(15)
+            elif time.monotonic()-stopping > STOP_CONFIRM_TIMEOUT:
+                raise RuntimeError('J15 转头停止后未确认保持位置与静止反馈')
         deadline = getattr(self, 'lift_stop_deadline', None)
         if deadline is not None:
             fresh = self.hw_time > self.lift_stop_published
@@ -233,7 +245,7 @@ class VRProbe(TCPProbe):
                                               **self.hold_feedback(target, published_at)))
             raise
 
-    def stop_stream(self, reason, preserve_lift_gesture=False):
+    def stop_stream(self, reason, preserve_lift_gesture=False, keep_ready=False):
         self.path_offset_mm = self.torso_time = None
         # Reset even if no position target has been published yet: a partially
         # completed one-second gesture must not survive pause/Home/disconnect.
@@ -246,7 +258,8 @@ class VRProbe(TCPProbe):
         # Ordinary Grip release is not a session pause. Advertising not-ready
         # here would make the client cancel its lift session/gesture while this
         # receiver is synchronously confirming only the released arms' hold.
-        self.ready = preserve_lift_gesture
+        self.ready = preserve_lift_gesture or keep_ready
+        self.head_stop_published = None  # confirm_hold below covers all 20 axes.
         if lift and not preserve_lift_gesture:
             self.lift.reset()
         self.lift_stop_deadline = None
@@ -303,6 +316,8 @@ class VRProbe(TCPProbe):
         self.last_lift_epoch = getattr(self, 'last_lift_epoch', 0)
         self.last_lift_sample_time = None
         self.stream_identity = None
+        head_yaw = HeadYaw()
+        self.head_stop_published = None
         self.path_offset_mm = self.torso_time = None
         self.prepare()
         if self.args.check or self.args.prepare_check:
@@ -318,7 +333,7 @@ class VRProbe(TCPProbe):
                 raise RuntimeError("双臂轨迹接口未就绪")
             self.pump()
         self.phase = ('双臂就绪；右摇杆上/下持续 1 秒到高位/下位，触发后回中仍继续到位' if getattr(self, 'lift', None)
-                      else '双臂与躯干就绪；松开 Grip 停止，J15、J17 保持' if getattr(self, 'body', None)
+                      else '双臂与躯干就绪；右摇杆上下转头，J17 保持' if getattr(self, 'body', None)
                       else '双臂就绪；各自握住 Grip 移动，松开停止；J15–J20 保持')
         self.report(True)
         accepted = None
@@ -330,6 +345,7 @@ class VRProbe(TCPProbe):
             request = self.wrist_request(packet)
             now = time.monotonic()
             if request is None:
+                head_yaw.reset()
                 if self.path is not None:
                     self.stop_stream('遥操输入暂停，取消预设升降' if getattr(self, 'lift', None)
                                      else 'Grip 已松开或输入暂停')
@@ -361,7 +377,8 @@ class VRProbe(TCPProbe):
                         'ik_backend' not in request and request.get('source') == 'home'
                         and 'lift_mode' not in request and 'torso' not in request):
                     raise ValueError('Fairino QP 会话仅接受本后端或双臂 Home 指令')
-                if (whole_body != ('torso' in request) or (whole_body and 'lift_mode' in request)):
+                head_only = whole_body and 'head_yaw' in request and request.get('arms') == {}
+                if ((whole_body and not head_only) != ('torso' in request) or (whole_body and 'lift_mode' in request)):
                     raise ValueError('躯干目标必须匹配 Fairino QP 后端，且与预设升降互斥')
                 if (body is not None or backend in ('native', 'tron2')) and (
                         self.wrist.guard.enabled is not True
@@ -374,7 +391,9 @@ class VRProbe(TCPProbe):
                     new_request = True
                 if request.get('lift_mode') != (accepted or {}).get('lift_mode'):
                     new_request = True
-                if whole_body and request['torso'] != (accepted or {}).get('torso'):
+                if (request.get('torso') != (accepted or {}).get('torso')
+                        or ('head_yaw' in request) != ('head_yaw' in (accepted or {}))
+                        or request.get('head_yaw') != (accepted or {}).get('head_yaw')):
                     new_request = True
                 # Epoch transitions cannot hide behind a reused request ID.
                 # They must pass both protocol validation and ID monotonicity.
@@ -393,7 +412,7 @@ class VRProbe(TCPProbe):
                     if request.get('lift_mode') == LIFT_MODE and request['lift_epoch'] < self.last_lift_epoch:
                         raise ValueError('已丢弃旧身体升降会话 lift_epoch；请暂停后重新回中')
                     current = self.hold_positions[:] if self.path is None else self.path[-1][1][:]
-                    if whole_body:
+                    if 'torso' in request:
                         torso = request['torso']
                         if self.path_offset_mm is not None and torso['path_offset_mm'] != self.path_offset_mm:
                             raise ValueError('躯干支点偏移在同一流内改变')
@@ -413,6 +432,14 @@ class VRProbe(TCPProbe):
                         check_motion(
                             self.hw["position"][offset:offset+7], target,
                             self.hw["velocity"][offset:offset+7])
+                    if head_only and (accepted or {}).get('arms'):
+                        # Preserve the normal Grip-release stop proof before the
+                        # head alone can move with all arm/torso joints held.
+                        self.stop_stream('松开 Grip，保持双臂和躯干', keep_ready=True)
+                        head_yaw.reset()
+                        # The mailbox may have changed during stop confirmation.
+                        accepted = None
+                        continue
                     accepted = request
                     self.last_request = request["id"]
                     self.accepted_rate.mark(now)
@@ -452,7 +479,7 @@ class VRProbe(TCPProbe):
                 # Releasing both Grips without a body trajectory still performs
                 # the existing full hold confirmation, rather than streaming
                 # empty heartbeat position targets forever.
-                if not accepted['arms'] and not was_moving and not cancelled_lift and self.lift_stop_deadline is None:
+                if not accepted['arms'] and not head_only and not was_moving and not cancelled_lift and self.lift_stop_deadline is None:
                     if self.path is not None:
                         preserve_gesture = bool(lift and accepted.get('lift_mode') == LIFT_MODE
                                                 and 0. <= now-accepted['created'] <= LEASE)
@@ -473,28 +500,42 @@ class VRProbe(TCPProbe):
                     if self.path is None:
                         self.stationary_enabled()
                     points = direct_positions(current, targets, self.hold_positions, accepted.get('torso'))
+                    position = points[-1][1]
                     if lift is not None:
-                        points[-1][1][17:20] = lift.sample(points[-1][1], now)[17:20]
-                        self.hold_positions[17:20] = points[-1][1][17:20]
-                    self.moving_joints = list(range(1, 15))
+                        position[17:20] = lift.sample(position, now)[17:20]
+                        self.hold_positions[17:20] = position[17:20]
+                    head_was_moving = 15 in (self.moving_joints or ())
+                    self.moving_joints = [] if head_only else list(range(1, 15))
+                    head = accepted.get('head_yaw')
+                    if body is not None:
+                        position[14] = head_yaw.step(current[14], head, now)
+                    head_changed = body is not None and position[14] != current[14]
+                    if head_changed or head_was_moving:
+                        self.moving_joints.append(15)
                     if was_moving or cancelled_lift or self.lift_stop_deadline is not None:
                         self.moving_joints += [18, 19, 20]
-                    if whole_body and any(points[-1][1][j-1] != current[j-1] for j in TORSO_JOINTS):
+                    if whole_body and any(position[j-1] != current[j-1] for j in TORSO_JOINTS):
                         self.moving_joints.extend(TORSO_JOINTS)
                     self.publish_positions(points, now)
                     published = time.monotonic()
-                    if body is not None:
+                    if head_changed:
+                        self.hold_positions[14] = position[14]
+                        self.head_stop_published = None
+                    elif head_was_moving and self.head_stop_published is None and (
+                            head is None or abs(current[14]) >= HEAD_LIMIT_RAD):
+                        self.head_stop_published = published
+                    if body is not None and not head_only:
                         self.torso_time = published
-                    if whole_body:
+                    if 'torso' in accepted:
                         self.path_offset_mm = accepted['torso']['path_offset_mm']
                         for j in TORSO_JOINTS:
-                            self.hold_positions[j-1] = points[-1][1][j-1]
+                            self.hold_positions[j-1] = position[j-1]
                     if was_moving:
                         # Keep the time at which this successfully published
                         # target was sampled, so a slow publish is detected too.
                         self.last_lift_sample_time = now
                     if (was_moving or cancelled_lift) and not lift.moving:
-                        self.lift_stop_target = points[-1][1][17:20]
+                        self.lift_stop_target = position[17:20]
                         self.lift_stop_published = published
                         self.lift_stop_deadline = published+STOP_CONFIRM_TIMEOUT
                     self.lift_axis_active = bool(lift and lift.moving)
@@ -503,12 +544,14 @@ class VRProbe(TCPProbe):
                         "server_read": packet.get("server_read_monotonic"),
                         "server_work": work_started, "server_validated": validated if new_request else None,
                         "server_published": published, "body_sample": was_moving}
-                    self.trace_target = points[-1][1][:]
+                    self.trace_target = position[:]
                 self.last_target_age_ms = 1000*(now-accepted["created"])
                 self.phase = ('PICO 双臂 / 身体预设升降；回中继续到位，暂停取消' if self.lift_axis_active
+                              else '右摇杆控制 J15；回中保持，双臂和躯干保持' if head_only
                               else '双臂 PICO 位置控制中；松开对应 Grip 停止并保持')
                 self.ready = True
             except ValueError as exc:
+                head_yaw.reset()
                 self.emit(jog_rejected=str(exc))
                 self.stop_stream(str(exc))
                 accepted = None

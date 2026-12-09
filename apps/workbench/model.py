@@ -8,7 +8,7 @@ from scripts.pico4.fairino.rd53 import load_urdf, torso_angles, urdf_path
 
 ROOT = Path(__file__).resolve().parents[2]
 URDF = urdf_path()
-VERIFIED_UPPER = tuple(f'j{i}' for i in range(1, 15))
+VERIFIED_UPPER = tuple(f'j{i}' for i in range(1, 16))
 FOLD_JOINTS = ('j20', 'j19', 'j18')
 
 

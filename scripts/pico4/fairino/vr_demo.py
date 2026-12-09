@@ -29,6 +29,7 @@ from vr_controls import JoystickControls, sensitivity_step
 from vr_core import TORSO_JOINTS, validate
 from vr_demo_wrist import wrist_intersects
 from vr_heading import heading_alignment
+from vr_head import HeadStick, HeadYaw
 from vr_home import HOME_PRESETS, HomeMotion, load_home, resolve_home
 from vr_input import POSE_FRAMES, Stream, controller_sides, rotation_mapping
 from vr_lift import LiftInput
@@ -120,6 +121,8 @@ class DemoEngine:
             for j, value in zip(joints, self.home['target'][side]):
                 self.q[j-1] = value
         self.freeze_buttons = freeze_buttons
+        self.head_stick = HeadStick() if ik_backend == 'fairino_qp' else None
+        self.head_yaw = HeadYaw()
         self.lift_input = LiftInput() if body_lift else None
         self.lift = PresetLiftPlanner(self.body_model.config) if body_lift else None
         self.last_lift_stamp = None
@@ -149,6 +152,9 @@ class DemoEngine:
         self.home_pending = False
         self.home_motion = None
         self.cartesian.reset()
+        if self.head_stick:
+            self.head_stick.reset()
+            self.head_yaw.reset()
         if reset_joysticks:
             self.joysticks.reset()
         if self.lift:
@@ -288,6 +294,8 @@ class DemoEngine:
                      and frame['right'].get('joystick_available') and abs(frame['right'].get('axis_y', 1.)) <= .2)):
                     self.paused = False
                     self.heading_release = False
+                    if self.head_stick:
+                        self.head_stick.update(frame, True, now)
                     self.message = '模型就绪，自动对齐法兰' if self.dxhand else '模型就绪；握住对应 Grip 移动'
                 return self.snapshot(now, frame)
             goals = self.cartesian.goals(frame, hw, self.kin, self.hands, self.sensitivity,
@@ -314,6 +322,9 @@ class DemoEngine:
                                             self.cartesian.references, self.guard)
                 self.cartesian.accepted_plan(packet, frame, self.hands)
             self._apply(packet)
+            if self.head_stick:
+                command = self.head_stick.update(frame, True, now)
+                self.q[14] = self.head_yaw.step(self.q[14], command, now)
             if self.lift:
                 active = frame['right'].get('joystick_available') and not frame['right'].get('axis_click')
                 axis = self.lift_input.value(frame, active)

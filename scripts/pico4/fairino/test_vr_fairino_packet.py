@@ -12,7 +12,7 @@ import numpy as np
 
 import paths
 from body_core import load_config
-from rd53 import urdf_path, torso_angles
+from rd53 import HEAD_LIMIT_RAD, urdf_path, torso_angles
 from tcp_core import MODEL_ID, tcp_forward_matrix
 from vr_core import (KIND, TORSO_JOINTS, TORSO_LIMITS, direct_positions, require_robot_request,
                      torso_in_limits, validate)
@@ -50,6 +50,17 @@ class PacketContract(unittest.TestCase):
             got = direct_positions(self.q.tolist(), targets, held.tolist())
             self.assertEqual(json.dumps(got), json.dumps([(0., self.q[:14].tolist()+held[14:].tolist())]))
 
+    def test_head_only_is_scoped_to_qp_follow_and_valid_samples(self):
+        only = dict(self.packet, ik_backend='fairino_qp', arms={}, head_yaw=dict(axis=-.7, sample=3.))
+        self.assertEqual(validate(self.hw, only, 100., body=self.body), {})
+        invalid = [dict(ik_backend=b) for b in ('vendor', 'native', 'tron2')]
+        invalid += [dict(source='home'), dict(torso=self.torso), dict(head_yaw=None),
+                    dict(head_yaw=dict(axis=True, sample=0)), dict(head_yaw=dict(axis=0, sample=0)),
+                    dict(head_yaw=dict(axis=1.1, sample=0)), dict(head_yaw=dict(axis=1, sample=math.nan))]
+        for change in invalid:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate(self.hw, dict(only, **change), 100., body=self.body)
+
     def test_torso_backend_required_in_both_directions(self):
         for backend in (None, 'native', 'vendor', 'tron2', 'unknown'):
             with self.assertRaises(ValueError):
@@ -76,6 +87,8 @@ class PacketContract(unittest.TestCase):
 
     def test_receiver_urdf_table_and_mapping(self):
         root = ET.parse(urdf_path())
+        head = root.find("./joint[@name='j15']/limit")
+        self.assertEqual((float(head.get('lower')), float(head.get('upper'))), (-HEAD_LIMIT_RAD, HEAD_LIMIT_RAD))
         self.assertEqual(tuple(TORSO_LIMITS), (20, 19, 18, 17, 16))
         for j, (lo, hi) in TORSO_LIMITS.items():
             limits = root.find(f"./joint[@name='j{j}']/limit")

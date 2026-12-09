@@ -35,6 +35,58 @@ def isolated(method):
 
 
 class InputTests(unittest.TestCase):
+    @isolated
+    @unittest.skipUnless(extension_path().is_file(), 'Fairino QP native extension absent')
+    def test_head_jog_neutral_rearm_and_no_repeat_after_input_loss(self):
+        e = DemoEngine(ik_backend='fairino_qp')
+        e.q[14] = .3
+
+        def tick(t, y, **other):
+            sample = frame(t)
+            sample['right'].update(axis_y=y, **other)
+            e.step(sample, t)
+            return e.q[14]
+
+        self.assertEqual(tick(1., 1.), .3)
+        self.assertEqual(tick(1.01, 1.), .3)
+        tick(1.02, .15)
+        tick(1.03, 1.)
+        turned = tick(1.05, 1.)
+        self.assertAlmostEqual(turned-.3, math.radians(.2))
+        self.assertEqual(tick(1.05, 1.), turned)
+        self.assertEqual(tick(1.07, 0.), turned)
+        tick(1.08, -1.)
+        right = tick(1.09, -1.)
+        self.assertLess(right, turned)
+        e.step(None, 1.10)
+        self.assertEqual(tick(1.11, 1.), right)
+        self.assertEqual(tick(1.12, 1.), right)
+        tick(1.13, 0.)
+        self.assertEqual(tick(1.14, 1., axis_click=True), right)
+        self.assertTrue(e.home_pending or e.home_motion)
+        self.assertEqual(tick(1.15, 1.), right)
+
+    def test_head_rate_limit_and_stale_joystick(self):
+        from vr_head import HEAD_LIMIT_RAD, HeadStick, HeadYaw
+        head = HeadYaw()
+        for direction in (-1., 1.):
+            head.reset()
+            angle = direction * (HEAD_LIMIT_RAD-.00001)
+            for i in range(4):
+                angle = head.step(angle, dict(axis=direction, sample=i*.02), i*.02)
+            self.assertEqual(angle, direction*HEAD_LIMIT_RAD)
+            self.assertEqual(head.step(angle, dict(axis=-direction, sample=1.), 1.), angle)
+            self.assertAlmostEqual(abs(head.step(angle, dict(axis=-direction, sample=1.1), 1.1)-angle),
+                                   math.radians(.5))
+        stick = HeadStick()
+        neutral = frame(1.)
+        pushed = frame(1.01)
+        pushed['right']['axis_y'] = 1.
+        stick.update(neutral, True, 1.)
+        self.assertIsNotNone(stick.update(pushed, True, 1.01))
+        self.assertIsNone(stick.update(pushed, True, 1.3))
+        self.assertIsNone(stick.update(dict(pushed, received_monotonic=1.31), True, 1.31))
+
     def test_right_a_only_on_armed_physical_rising_edge(self):
         for enabled in (False, True):
             controls = JoystickControls(right_a_home=enabled)

@@ -5,6 +5,7 @@ from tool_frames import tool_config, validate_runtime, for_arm
 from tcp_jog import LEASE
 from rd53 import TORSO_LIMITS, torso_angles
 from vr_lift import lift_axis
+from vr_head import validate_head
 
 KIND = "fairino_pico_cartesian_v4"
 LIFT_MODE = "preset_v1"
@@ -111,6 +112,11 @@ def validate(hw, request, now, tools=None, body=None):
     if type(created) not in (int, float) or not math.isfinite(created) or not 0 <= now-created <= LEASE:
         raise ValueError("PICO 目标超过 0.25 秒未更新")
     arms = request.get("arms")
+    head_only = 'head_yaw' in request and arms == {}
+    if 'head_yaw' in request:
+        if request.get('ik_backend') != 'fairino_qp' or request.get('source') == 'home':
+            raise ValueError('J15 转头仅用于 Fairino QP 跟随')
+        validate_head(request['head_yaw'])
     lift = lift_axis(request)
     mode = request.get('lift_mode')
     if 'lift_mode' in request and mode != LIFT_MODE:
@@ -124,7 +130,7 @@ def validate(hw, request, now, tools=None, body=None):
         raise ValueError('预设升降 lift_gesture 必须是正整数手势标识')
     if mode != LIFT_MODE and lift != 0.:
         raise ValueError('旧版身体点动协议已停用，请更新为 preset_v1 预设升降')
-    if not isinstance(arms, dict) or (not arms and mode != LIFT_MODE) or not set(arms) <= set(ARMS):
+    if not isinstance(arms, dict) or (not arms and mode != LIFT_MODE and not head_only) or not set(arms) <= set(ARMS):
         raise ValueError("无效的双臂目标")
     targets = {}
     for side, entry in arms.items():
@@ -140,7 +146,11 @@ def validate(hw, request, now, tools=None, body=None):
     if request.get('ik_backend') == 'fairino_qp':
         if 'lift_mode' in request:
             raise ValueError('Fairino QP 与身体预设升降互斥')
-        validate_torso(hw, request.get('torso'), body)
+        if head_only:
+            if body is None or 'torso' in request:
+                raise ValueError('单独转头需要 Fairino QP 会话并保持当前躯干')
+        else:
+            validate_torso(hw, request.get('torso'), body)
     elif 'torso' in request:
         raise ValueError('仅 Fairino QP 允许躯干目标')
     return targets

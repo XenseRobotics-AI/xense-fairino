@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 
 
 URDF_SHA256 = 'abb4c4c40f255abf580c31854181d97207440d87250816dd560b800b4ae2fa37'
+HEAD_LIMIT_RAD = 2.9671  # RD53 j15, positive toward the robot's left.
 # Root to chest, in the native model's public order; limits are in radians.
 TORSO_LIMITS = {20: (-1.1868, 0.), 19: (0., 2.7576), 18: (-1.5708, 1.2217),
                 17: (-.43633, .43633), 16: (-2.9671, 2.9671)}

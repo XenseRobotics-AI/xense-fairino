@@ -4,7 +4,7 @@
 
 `bash run.sh console` 打开主控制台，进入「PICO 遥操」页；
 `bash run.sh teleop` 直接打开该页。IK 解算器默认「联合限位 IK」，即独立实机测试程序使用的
-完整目标 C++ 求解器；可在启动前切换「原厂 IK」或「TRON2 QP IK」。命令行对应 `--ik-backend native|vendor|tron2`。
+完整目标 C++ 求解器。启动前也可选原厂 IK、TRON2 QP IK 或 Fairino QP IK（手臂+躯干）。命令行对应 `--ik-backend native|vendor|tron2|fairino_qp`。
 联合限位 IK 和 TRON2 真机默认 500 Hz 采样/解算/下发、500 Hz 接收轮询；灵敏度 0.25、TCP 插值缓冲 12 ms。插值沿用原厂的 TCP 位置线性/姿态 SLERP，再解 IK、直接下发关节解，不增加接收端关节插值、逐周期关节速度/加速度限幅或追赶轨迹。
 首次启动需要本机 `g++` 编译缓存；编译和加载在连接机器人前完成，失败则不连接，不自动回退到原厂 IK。
 
@@ -131,6 +131,8 @@ CAD 依据、偏置和操作说明见 [夹爪工具模型](../../models/taccap/R
 bash run.sh vr --chassis --chassis-host 192.168.58.3 --chassis-linear 0.06 --chassis-angular 0.10
 # 同时使用夹爪和已标定的身体升降
 bash run.sh vr --chassis --grippers --body-lift
+# Fairino QP 双臂、躯干、J15 转头和底盘
+bash run.sh vr --ik-backend fairino_qp --chassis
 ```
 
 底盘默认不启动。勾选后先沿用底盘键控的轮组回正、使能流程，等待就绪、摇杆回中后才接受速度。
@@ -142,9 +144,11 @@ bash run.sh vr --chassis --grippers --body-lift
 | 面对面 `mirror_same_direction`（默认） | 机器人后 / 前 | 机器人左 / 右 | 顺时针 / 逆时针 |
 | CLI 保持前后镜像 `mirror` | 机器人前 / 后 | 机器人左 / 右 | 逆时针 / 顺时针 |
 
+在真机或模型 Demo 选择 Fairino QP IK 后，物理右摇杆上推向机器人左侧转头，下推向右侧转头，无需握 Grip。回中保持当前头部角度；启动、暂停、Home 或手柄断流后，先回中再拨动。杆量超过 20% 死区后按幅度调速，满杆 10°/s，J15 指令受 RD53 模型限位（约 ±170°）约束。转头可单独操作，也可与手臂跟随、底盘转向同时进行。
+
 平移方向为所选模式下固定的机器人坐标方向，不随头显朝向改变；旋转方向从机器人上方观察。
 左杆平移不发送旋转指令，右杆单独拨动时原地旋转。两杆同时拨动允许组合平移与旋转，命令行可加
-`--chassis-rotation-priority` 改为旋转时停止平移。右摇杆上下仍只控制可选的身体升降。
+`--chassis-rotation-priority` 改为旋转时停止平移。Fairino QP 模式使用右摇杆上下控制头部 J15，其他模式可选身体预设升降。
 左杆平移不包含航向闭环纠偏；模式不改变升降、暂停、Home、灵敏度按钮的物理手柄位置。
 
 最大速度默认 0.06 m/s、0.10 rad/s，沿用键控上限 0.20 m/s、0.40 rad/s；摇杆幅度连续映射，

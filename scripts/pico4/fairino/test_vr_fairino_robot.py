@@ -134,7 +134,7 @@ def receiver(initial, requests, body, *, proof=None, speed=None, body_lift=False
     return p, published
 
 
-def client_sequence(kin, initial):
+def client_sequence(kin, initial, input_frames=None):
     clock = [10.]
     planner = FairinoQPIK(kin.tools, clock=lambda: clock[0])
     requests, proofs, finished = [], [], False
@@ -160,6 +160,10 @@ def client_sequence(kin, initial):
 
         def read():
             index = len(requests)
+            if input_frames is not None:
+                if index == len(input_frames):
+                    raise ReplayEnded()
+                return frame(clock[0], right=input_frames[index])
             if finished or index > 6000:
                 raise ReplayEnded()
             distance = .3 * min(1., max(0., index-1)/100)
@@ -184,21 +188,22 @@ def client_sequence(kin, initial):
             except ReplayEnded:
                 pass
         logs = [json.loads(s) for s in connection.log_path.with_suffix('.actions.jsonl').read_text().splitlines()]
-    assert finished and any(e.get('event') == 'home_completed' for e in logs)
+    if input_frames is None:
+        assert finished and any(e.get('event') == 'home_completed' for e in logs)
     assert proofs[0]['body_reference'] == initial['command_position'][15:20]
     return requests, proofs[0]
 
 
 class SessionTests(unittest.TestCase):
-    def test_stop_waits_for_each_torso_command_and_measured_velocity(self):
+    def test_stop_waits_for_head_and_torso_command_and_measured_velocity(self):
         from test_vr_stop import StopConfirmationTests
-        for j in TORSO_JOINTS:
+        for j in (15, *TORSO_JOINTS):
             for failed in ('command', 'velocity'):
                 with self.subTest(joint=j, failed=failed), StopConfirmationTests().simulation(
                         joint=j, fresh_after=.01, match_after=math.inf if failed == 'command' else .01,
                         stopped_after=math.inf if failed == 'velocity' else .01) as (p, clock, target, messages):
                     p.body, p.lift = load_config(live=True), None
-                    p.moving_joints = [*range(1, 15), *TORSO_JOINTS]
+                    p.moving_joints = [*range(1, 16), *TORSO_JOINTS]
                     p.hold_positions[j-1] = target[j-1]
                     with self.assertRaises(RuntimeError):
                         p.stop_stream('释放 Grip')
@@ -229,6 +234,54 @@ class SessionTests(unittest.TestCase):
 
 @unittest.skipUnless(extension_path().is_file(), 'Optional Fairino QP build absent')
 class WholeBodyTests(unittest.TestCase):
+    @isolated
+    def test_head_and_chassis_with_and_without_arm_follow(self):
+        from vr_chassis import joystick_axes
+        inputs = []
+        gestures = ([(1., 0.), (0., 0.)] + [(1., 0.)]*4 + [(1., 1.)]*4 + [(0., 1.)]*3
+                    + [(-1., 1.)]*3 + [(-1., 0.)]*5 + [(0., 0.)])
+        for axis, grip in gestures:
+            right = hand(grip=grip)
+            right.update(axis_x=.7, axis_y=axis)
+            self.assertEqual(joystick_axes(frame(0., right=right)), (0., 0., -(.7-.2)/.8))
+            inputs.append(right)
+        body = load_config(live=True)
+        initial = initial_state(body)
+        requests, proof = client_sequence(VendorKinematics(), initial, inputs)
+        self.assertEqual(requests[:2], [None, None])
+        self.assertTrue(all(r['arms'] == {} and 'torso' not in r for r in requests[2:6]))
+        self.assertTrue(any(r and r['arms'] and 'head_yaw' in r for r in requests[6:10]))
+        self.assertTrue(all('head_yaw' not in r for r in requests[10:13]))
+        self.assertIsNone(requests[-1])
+        p, output = receiver(initial, requests, body, proof=proof)
+        self.assertFalse([e['jog_rejected'] for e in p.events if 'jog_rejected' in e])
+        q = initial['command_position']
+        angles = {}
+        for index, stamp, moving, target in output:
+            self.assertEqual(target[16], q[16])
+            if 3 <= index <= 6:
+                self.assertEqual(target[:14]+target[15:], q[:14]+q[15:])
+            angles[index] = target[14]
+        self.assertGreater(angles[6], q[14])
+        self.assertEqual(angles[10], angles[13])
+        self.assertLess(angles[len(inputs)-1], angles[13])
+        self.assertEqual(angles[len(inputs)], angles[len(inputs)-1])
+
+    def test_receiver_replayed_head_sample_and_changed_duplicate_id(self):
+        body = load_config(live=True)
+        initial = initial_state(body)
+        def jog(sequence, sample, axis):
+            return dict(kind=vr_client.KIND, model=MODEL_ID, ik_backend='fairino_qp',
+                        id=sequence, arms={}, head_yaw=dict(axis=axis, sample=sample))
+        moves = [jog(1, 1., 1.), jog(2, 1.01, 1.), jog(3, 1.01, 1.), jog(3, 1.02, -1.)]
+        p, output = receiver(initial, moves, body)
+        self.assertGreater(output[1][3][14], initial['command_position'][14])
+        self.assertEqual(output[1][3], output[2][3])
+        self.assertEqual(output[2][3], output[-1][3])
+        self.assertTrue(any('旧双臂请求' in e.get('jog_rejected', '') for e in p.events))
+        with self.assertRaisesRegex(RuntimeError, 'J15.*实测速度'):
+            receiver(initial, moves, body, speed=(3, 15, -15.1))
+
     @isolated
     def test_client_follow_release_A_and_home_through_receiver(self):
         initial = initial_state(load_config(live=True))
