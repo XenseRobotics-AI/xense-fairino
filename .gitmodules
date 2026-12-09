@@ -1,0 +1,7 @@
+[submodule "third_party/fairino_ik"]
+	path = third_party/fairino_ik
+	url = git@github.com:XenseRobotics-AI/fairino_ik.git
+	branch = main
+[submodule "third_party/tsensei_retarget"]
+	path = third_party/tsensei_retarget
+	url = git@github.com:XenseRobotics-AI/dxhand-workbench.git

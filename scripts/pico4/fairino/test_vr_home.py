@@ -129,7 +129,11 @@ class HomeTests(unittest.TestCase):
         transforms, _ = RobotModel().transforms(positions)
         # Torso mirror is world X; vendor wrist frames have mirrored local Y.
         mirrored = np.diag([-1., 1., 1., 1.]) @ transforms['right_waist2_Link'] @ np.diag([1., -1., 1., 1.])
-        np.testing.assert_allclose(transforms['left_waist2_Link'], mirrored, atol=3e-5)
+        # RD53 exports the two wrist axes with different CAD roundoff.
+        # Check Cartesian mirror error in mm and degrees.
+        distance_m, angle_deg = pose_error(transforms['left_waist2_Link'], mirrored)
+        self.assertLess(distance_m * 1000., .02)
+        self.assertLess(angle_deg, .01)
         self.assertEqual(second['max_joint_speed_deg_s'], self.home['max_joint_speed_deg_s'])
         with self.assertRaises(ValueError):
             resolve_home('unknown')

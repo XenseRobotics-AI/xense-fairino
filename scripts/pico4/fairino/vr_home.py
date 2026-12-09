@@ -29,8 +29,9 @@ def load_home(path=DEFAULT_HOME):
 
 
 class HomeMotion:
-    def __init__(self, home, hw, now, guard=None):
-        guard = guard if guard is not None else WristGuard()
+    def __init__(self, home, hw, now, guard=None, *, check_segment=None):
+        if check_segment is None:
+            check_segment = (guard if guard is not None else WristGuard()).arm_segment
         if max(abs(v) for v in finite_vector(hw["velocity"], 20, "Home 当前速度")) >= .005:
             raise ValueError("回 Home 前必须先停止并松开两侧 Grip")
         self.start = {}
@@ -39,14 +40,14 @@ class HomeMotion:
             self.start[side] = check_arm_limits([hw["command_position"][j-1] for j in joints])
             # All joints share the same monotonic quintic progress, so the
             # geometric path is exactly this joint-space line, not just its ends.
-            guard.arm_segment(self.start[side], self.target[side], label=side+" Home 腕部")
-            guard.arm_segment([hw["position"][j-1] for j in joints], self.target[side],
+            check_segment(self.start[side], self.target[side], label=side+" Home 腕部")
+            check_segment([hw["position"][j-1] for j in joints], self.target[side],
                               label=side+" Home 实测腕部")
         delta = max(abs(math.degrees(b-a)) for side in ARMS for a, b in zip(self.start[side], self.target[side]))
         self.duration = max(home["minimum_duration_s"], 1.875*delta/home["max_joint_speed_deg_s"])
         for side in ARMS:
             peak = [1.875*(b-a)/self.duration for a, b in zip(self.start[side], self.target[side])]
-            guard.arm_segment(self.start[side], self.target[side], peak, label=side+" Home 停止余量")
+            check_segment(self.start[side], self.target[side], peak, label=side+" Home 停止余量")
         self.started = self.last_sample = now
         self.settled_at = None
 

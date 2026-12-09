@@ -5,10 +5,17 @@
 ## 集成工作台
 
 ```bash
+git submodule update --init third_party/fairino_ik  # 工作台整机视图与 Fairino QP 使用 RD53 模型
 bash setup.sh console             # 首次安装桌面绘图依赖
 bash run.sh console               # 打开时不连接、不使能
 bash run.sh console --demo        # 不连接机器人的界面演示
+bash run.sh teleop --demo         # PICO 手柄控制台模型演示
+GTK_THEME=Adwaita bash run.sh console  # Gruvbox 显示异常时，用 Adwaita 启动工作台
 ```
+
+PICO 页新增「运行目标 → 控制台模型（Demo）」。启动 PICO 接收服务后，头显开启 Head / Controller / Send，点击「启动模型 Demo」即可控制右侧模型；无需机器人或 SSH 密码。默认面对面映射、灵敏度 0.25，双臂浅绿色。每侧前臂壳与腕壳的 RD53 网格相交时，该侧腕部变红，分离后恢复浅绿色。腕部联合限位开关控制运动保护，开关两种状态都会显示网格相交结果。使用说明见 [SLAM 与 PICO 模型演示](docs/SLAM与PICO模型演示.md)。
+
+真机和 Demo 启动前均可选择「联合限位 IK」、「原厂 IK」、「TRON2 QP IK」或「Fairino QP IK（手臂与躯干）」，运行中锁定，结束后可切换，默认仍为联合限位 IK。Fairino QP 在求解时内置 RD53 双腕联合限位，真机和 Demo 均启用。TRON2 使用原包 C++ QP 核心和当前 ART7 模型；首次安装见 [接入说明](docs/SLAM与PICO模型演示.md#tron2-qp-后端)。TRON2 真机强制开启外层腕部路径保护；Demo 可开关，关闭不替换算法。下方状态显示实际算法及保护状态。
 
 顶部填写 SSH 密码后点击“连接 / 刷新只读状态”，即可在一个窗口查看地图、双雷达、两块控制板的使能/故障状态和连接类型（有线/无线、网卡、本机 IP、机器人 IP）。密码只保存在进程内存，不写入配置或日志。
 
@@ -18,7 +25,7 @@ bash run.sh console --demo        # 不连接机器人的界面演示
 
 键控切换页面或窗口时暂停运动、保持使能，切回后松键重按；身体联动需重新点击执行。退出控制、关闭工作台、断线或故障仍走各模块的结束与下使能流程。PICO 使用手柄 Grip 和暂停按钮控制跟随。
 
-整机视图使用与已校验 URDF 完全匹配的 31 个厂家 STL 外观网格，在电脑端用 OpenGL 渲染；机器人只提供只读状态，无需安装渲染程序。支持左键旋转、右键平移、滚轮缩放、视角复位和双臂分组着色。默认显示实测双臂和 J18–J20 折叠关节。双臂模型与现有厂家正解已离线核对；折叠关节复用身体程序的 `body_config.json` 及竖直参考，同时显示高度百分比、相对低位升高量和姿态。毫米数为模型估算，不是实测离地高度；头部、腰旋转、侧倾和轮组仍为静态参考。反馈过期时模型变灰并保留最后姿态。`--static-model` 可关闭实时模型显示。
+整机视图使用 RD53 20261030 URDF 和同版的 31 个厂家 STL 外观网格，在电脑端用 OpenGL 渲染；机器人只提供只读状态，无需安装渲染程序。支持左键旋转、右键平移、滚轮缩放、视角复位和双臂分组着色。默认显示实测双臂和 J18–J20 折叠关节。双臂模型与现有厂家正解已离线核对；折叠关节复用身体程序的 `body_config.json` 及竖直参考，同时显示高度百分比、相对低位升高量和姿态。毫米数为模型估算，不是实测离地高度；头部、腰旋转、侧倾和轮组仍为静态参考。反馈过期时模型变灰并保留最后姿态。`--static-model` 可关闭实时模型显示。
 
 独立 `base / joints / body / tcp / map / vr / errors` 入口保留。工作台嵌入原有控制界面，地图窗口使用同一个 `MapPanel`，清错调用同一份远端实现，因此修改功能模块会同时影响集成与独立运行。
 
@@ -43,6 +50,24 @@ PICO 页的「双臂起始位姿」保留原 Home 为默认，并可选「起始
 关节限位及镜像校验，未执行实机轨迹，需自行确认手臂与夹爪路径的空间。
 
 PICO 页显式勾选夹爪和身体升降后再启动：食指 Trigger 线性控制对应夹爪（松开张开、压到底闭合），Grip 继续控制手臂跟随；右摇杆上下控制标定范围内的竖直升降，回中保持。身体升降复用身体程序的模型和标定，与双臂共用一个二十轴控制实例。命令行对应 `bash run.sh vr --grippers --body-lift`，选项默认关闭，开窗口不会使能。详见 [PICO 说明](scripts/pico4/README.md) 与 [夹爪说明](apps/gripper_control/README.md)。
+
+## 达显灵巧手依赖
+
+`third_party/tsensei_retarget` 来自 GitHub 仓库 `XenseRobotics-AI/dxhand-workbench`，由父库固定提交。准备好该仓库的 SSH 读取权限、Git LFS 和 Python 3 后，在 Fairino 根目录运行以下命令。第一行会将已有克隆的子模块地址同步到当前配置。
+
+```bash
+git submodule sync -- third_party/tsensei_retarget
+git submodule update --init -- third_party/tsensei_retarget
+git -C third_party/tsensei_retarget lfs pull --include="vendor/manussdk/**" --exclude="" origin
+bash setup.sh dxhand
+.local/dxhand/env/bin/python tools/dxhand/check_retarget.py
+```
+
+如需使用包含固定提交和 LFS 对象的本地仓库，可用 `bash tools/dxhand/init_submodule.sh /path/to/TsenseIV2C-main` 代替上面的三条 Git 命令。脚本同时设置父库的子模块 URL 和已有子库的 origin，按 gitlink 检出，再从本地来源取 LFS 文件并校验。若提示 LFS 端点不一致，查看子库的 `git lfs env`、`git config --show-origin --get-regexp 'lfs.*url'` 和 `.lfsconfig`，更正旧的覆盖配置后重试。
+
+初始化前请结束正在修改子库文件的操作。若取消初始化后的目录仍有草稿、目标提交会覆盖本地文件（包括忽略文件），或 SDK 文件有暂存、修改、删除，脚本会列出冲突路径并停止。先自行保留或处理该路径，再重跑同一命令。初始化时会取回固定提交需要的 Manus LFS 文件，逐个核对工作树实体的 SHA-256；本次下载范围独立于本机的 LFS include/exclude 设置。
+
+构建需要 Linux x86_64、Python 3.12（含 venv 和开发头文件）、CMake、C++ 编译器及固定版本的 Python 依赖包。离线安装可通过 `PIP_NO_INDEX=1 PIP_FIND_LINKS=/path/to/wheels bash setup.sh dxhand` 使用预先准备好的 wheel。模型由服务从子模块读取。Manus 许可、库文件校验与安装位置见 [第三方资源与许可](THIRD_PARTY_NOTICES.md#达显灵巧手)。
 
 ## 统一底盘与里程计配置
 
@@ -69,7 +94,7 @@ PICO 页显式勾选夹爪和身体升降后再启动：食指 Trigger 线性控
 
 2026-10-22 已将另一台控制电脑上的地图、定位和导航改动合并到本地。10 月 19 日的历史部署记录确认修正了两个雷达相对车身坐标的 90° 方向差；本地同步了对应 URDF。该记录证明当时软件 TF 已应用指定值，不代表此前约 88° 的轨迹偏差已经通过运动测试消除。新测试应重新建图，不继续使用旧外参下的地图；参数及证据见 [雷达与模型](docs/雷达与模型.md)。
 
-已有地图定位使用 AMCL 全向模型，支持地图选择、启停、初始位姿输入/拖拽和状态检查。默认地图可以为空；新地图建好并明确选用后再启动定位。二维导航采用 SmacPlanner2D + DWB，速度限于 0.06 m/s / 0.10 rad/s，当前只检查底盘二维轮廓，不包含伸出的双臂。工作台地图页提供导航底盘接入、Nav2 启动、目标输入与红色 ❌、路径预览、开始/取消/结束导航。
+已有地图定位使用 AMCL 全向模型，支持地图选择、启停、初始位姿输入/拖拽和状态检查。默认地图可以为空；新地图建好并明确选用后再启动定位。二维导航已接入 `slam` 分支：优先直线、受阻时 Smac2D 绕行，使用全向预瞄控制器（3 Hz），默认限速 0.10 m/s / 0.20 rad/s。当前只检查底盘二维轮廓，不包含伸出的双臂。工作台保留图层、目标红叉和路径预览，并增加保存位置点；配置和部署源码统一位于 `modules/fairino_slam/`，入口 `bash run.sh slam help`。
 
 本次仅同步本地代码。远端保存了此前定位/导航的部署与服务检查记录，但最新导航连续执行参数仍待机器人端更新，实际定位、行驶和避障精度尚未完成验证。先停止控制及地图/定位/导航会话，再按 [部署步骤](apps/navigation/README.md#代码入口与部署) 更新机器人端程序。使用顺序为：选用新地图 → ① 接入导航底盘（回正使能）→ 启动定位并设置初始位姿 → 核对雷达与地图重合 → ② 启动导航 → 输入目标、预览路径 → ③ 开始导航。仅输入目标和预览路径不会移动；取消目标保持使能，结束导航请求下使能。完整操作见 [二维导航说明](apps/navigation/README.md#工作台操作)。
 

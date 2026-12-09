@@ -41,7 +41,12 @@ def load_mounts():
     data = MODEL_PATH.read_bytes()
     if hashlib.sha256(data).hexdigest() != SOURCE_SHA256:
         raise ValueError("双臂安装 URDF 已变更，需要重新核对模型后才能使用")
-    joints = {j.get("name"): j for j in ET.fromstring(data).findall("joint")}
+    return arm_mounts(ET.fromstring(data))
+
+
+def arm_mounts(root):
+    """Extract mounts in this URDF's body_Link frame."""
+    joints = {j.get("name"): j for j in root.findall("joint")}
     body_from_base, body_from_dh = {}, {}
     for side, first_name in (("left", "j1"), ("right", "j8")):
         mount = joints[f"{side}_arm_fixed_j1"]

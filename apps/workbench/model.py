@@ -1,17 +1,15 @@
 """Read-only URDF kinematics. Mapping is explicit; unverified axes stay static."""
-import hashlib
 import math
 from pathlib import Path
-import xml.etree.ElementTree as ET
 
 import numpy as np
 from apps.fairino_upper_probe.body_control.body_core import load_config
+from scripts.pico4.fairino.rd53 import load_urdf, torso_angles, urdf_path
 
 ROOT = Path(__file__).resolve().parents[2]
-URDF = ROOT / 'scripts/pico4/fairino/models/fairino_wheel_legged_robot_description.urdf'
-SHA256 = 'd64b19f6fc825ecdd2c97dbeb26514f844cba2ce28fa010864c0eed11e190cbe'
-VERIFIED_UPPER = {f'j{i}': f'j{i}' for i in range(1, 15)}
-BODY_SIGNS = {'j18': -1., 'j19': 1., 'j20': -1.}
+URDF = urdf_path()
+VERIFIED_UPPER = tuple(f'j{i}' for i in range(1, 15))
+FOLD_JOINTS = ('j20', 'j19', 'j18')
 
 
 def rotation(axis, angle):
@@ -36,10 +34,7 @@ def origin(joint):
 class RobotModel:
     def __init__(self, path=URDF):
         self.body = load_config()
-        data = Path(path).read_bytes()
-        if hashlib.sha256(data).hexdigest() != SHA256:
-            raise ValueError('整机 URDF 已变化，请重新核对关节映射')
-        self.joints = ET.fromstring(data).findall('joint')
+        self.joints = load_urdf(path).findall('joint')
         children = {j.find('child').get('link') for j in self.joints}
         parents = {j.find('parent').get('link') for j in self.joints}
         self.root, = parents - children
@@ -76,19 +71,20 @@ class RobotModel:
             segments.append((f'j{number}_flange', transform[:3, 3], flange[:3]))
         return transforms, segments
 
-    def measured_positions(self, hardware):
+    def measured_positions(self, hardware, *, demo=False):
         if not hardware:
             return {}
         names, values = hardware.get('joint_names', []), hardware.get('position', [])
         if len(names) != 20 or len(values) != 20 or len(set(names)) != 20:
             raise ValueError('上半身关节反馈格式不符')
         measured = dict(zip(names, values))
-        result = {model: measured[physical] for physical, model in VERIFIED_UPPER.items()}
+        result = {name: measured[name] for name in VERIFIED_UPPER}
+        if demo:
+            result.update(j16=measured['j16'], j17=measured['j17'])
         if self.body.config.get('upright_confirmed'):
-            result.update({name: measured[name]*sign for name, sign in BODY_SIGNS.items()})
-            # Display convention only: the saved user-declared vertical reference
-            # defines zero chest pitch. Do not alter encoders or motion targets.
-            result['j18'] += math.radians(self.body.neutral)
+            q = [measured[f'j{i}'] for i in range(1, 21)]
+            angles = torso_angles(q, math.radians(self.body.neutral))
+            result.update(zip(FOLD_JOINTS, angles[:3], strict=True))
         return result
 
     def body_state(self, hardware):
@@ -130,7 +126,7 @@ class ModelPlot:
             line.set_data_3d(*values)
             source = name.split('_')[0]
             color = '#168caf' if source in {f'j{i}' for i in range(1, 8)} else '#ef852b'
-            if source in BODY_SIGNS:
+            if source in FOLD_JOINTS:
                 color = '#6b8e64'
             line.set_color(color if fresh and source in self.last_positions else '#b2b9c2')
         self.title.set_text('实测双臂 / 折叠关节 · 身体几何为估算' if fresh else

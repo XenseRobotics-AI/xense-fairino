@@ -6,6 +6,7 @@ import time
 
 import gi
 gi.require_version('Gtk', '3.0')
+gi.require_version('Gdk', '3.0')
 from gi.repository import Gdk, Gtk
 import numpy as np
 
@@ -55,6 +56,11 @@ void main() {
 }
 '''
 
+DEMO_ARM_COLOR = (.56, .88, .65)
+DEMO_COLLISION_COLOR = (1., .13, .10)
+WRIST_CENTER_LINKS = {'left_waist1_Link': 'left', 'right_waist1_Link': 'right',
+                     'left_waist2_Link': 'left', 'right_waist2_Link': 'right'}
+
 
 class ModelView(Gtk.Box):
     def __init__(self):
@@ -64,8 +70,11 @@ class ModelView(Gtk.Box):
         self.visuals = load_visuals()+load_tool_visuals(self.tool_geometry)
         self.positions = {}
         self.gripper_positions = {'left': 1., 'right': 1.}
+        self.flange_only = False
         self.gripper_fresh = set()
         self.fresh = False
+        self.demo = False
+        self.wrist_collision = {}
         self.program = None
         self.buffers = []
         self.render_error = None
@@ -129,20 +138,42 @@ class ModelView(Gtk.Box):
         self.area.queue_render()
 
     def update_tool_note(self):
+        if self.flange_only:
+            self.tool_note.set_text("达显灵巧手 · 法兰中心")
+            return
         values = []
         for side, title in [('left', '左爪'), ('right', '右爪')]:
             if self.tool_geometry['arms'][side]['installed']:
-                values.append(f'{title}实测 {self.gripper_positions[side]*100:.1f}%'
+                source = '模拟' if self.demo else '实测'
+                values.append(f'{title}{source} {self.gripper_positions[side]*100:.1f}%'
                               if side in self.gripper_fresh else title+'开度未更新 · 灰色参考')
         pending = any(s['installed'] and not s['confirmed'] for s in self.tool_geometry['arms'].values())
-        self.tool_note.set_text('；'.join(values)+'。\n开度来自夹爪反馈，指节几何为近似；绿色固定 TCP 不随开合移动。'
+        self.tool_note.set_text('；'.join(values)+('。\n开度来自模型演示，指节几何为近似；绿色固定 TCP 不随开合移动。'
+                               if self.demo else '。\n开度来自夹爪反馈，指节几何为近似；绿色固定 TCP 不随开合移动。')
                                + (' 工具 TCP 待核对。' if pending else ''))
+
+    def visual_color(self, visual):
+        """Demo red indicates contact between the forearm and distal wrist meshes."""
+        color = visual.color[:3]
+        if self.demo and not visual.tool_part and visual.link.startswith(('left_', 'right_')):
+            side = WRIST_CENTER_LINKS.get(visual.link)
+            return DEMO_COLLISION_COLOR if self.wrist_collision.get(side, False) else DEMO_ARM_COLOR
+        if self.tint.get_active() and self.fresh and not visual.tool_part:
+            if visual.link.startswith('left_'):
+                color = (.16, .66, .76)
+            elif visual.link.startswith('right_'):
+                color = (.96, .48, .19)
+        if not self.fresh and not visual.tool_part:
+            color = (.48, .54, .62)
+        if visual.tool_part and visual.tool_part != 'tcp' and visual.side not in self.gripper_fresh:
+            color = (.39, .42, .46)
+        return color
 
     def visual_local(self, visual):
         return visual.local @ jaw_transform(visual, self.gripper_positions.get(visual.side, 1.))
 
     def visible(self, visual):
-        return (not visual.tool_part or (self.show_grippers.get_active()
+        return (not visual.tool_part or (not self.flange_only and self.show_grippers.get_active()
                 and self.tool_geometry['arms'][visual.side]['installed']))
 
     def reset_camera(self, *_):
@@ -297,16 +328,7 @@ class ModelView(Gtk.Box):
                 if not self.visible(visual):
                     continue
                 self.matrix('model', transforms[visual.link] @ self.visual_local(visual))
-                color = np.array(visual.color[:3])
-                if self.tint.get_active() and self.fresh and not visual.tool_part:
-                    if visual.link.startswith('left_'):
-                        color = np.array([.16, .66, .76])
-                    elif visual.link.startswith('right_'):
-                        color = np.array([.96, .48, .19])
-                if not self.fresh and not visual.tool_part:
-                    color = np.array([.48, .54, .62])
-                if visual.tool_part and visual.tool_part != 'tcp' and visual.side not in self.gripper_fresh:
-                    color = np.array([.39, .42, .46])
+                color = np.array(self.visual_color(visual))
                 GL.glUniform3fv(self.uniforms['color'], 1, color.astype(np.float32))
                 GL.glUniform1i(self.uniforms['floor_mode'], 0)
                 GL.glBindVertexArray(vao)
@@ -323,17 +345,39 @@ class ModelView(Gtk.Box):
             self.fail(exc)
         return True
 
-    def update(self, hardware, live_arms=True, grippers=None):
+    def update(self, hardware, live_arms=True, grippers=None, *, demo=False, demo_active=False,
+               wrist_collision=None, flange_only=False):
+        self.flange_only = flange_only
+        if self.demo != demo:
+            # Neither source may inherit the other source's pose or be labelled as its feedback.
+            self.positions = {}
+            self.gripper_positions = {'left': 1., 'right': 1.}
+            self.received_pose = False
+            self.wrist_collision = {}
+        self.demo = demo
         self.gripper_fresh = set(grippers or {})
         self.gripper_positions.update(grippers or {})
         self.update_tool_note()
         self.fresh = hardware is not None and live_arms
         if self.fresh:
-            self.positions = self.model.measured_positions(hardware)
+            self.positions = self.model.measured_positions(hardware, demo=demo)
+            if demo:
+                self.wrist_collision = dict(wrist_collision or {})
             if not self.received_pose:
                 self.received_pose = True
                 self.reset_camera()
         if not self.render_error:
-            self.title.set_text('实体模型 · 实测双臂 / 折叠关节' if self.fresh else
-                                '实体模型 · 静态参考' if not live_arms else '实体模型 · 无新反馈，保留最后姿态')
+            if demo:
+                title = ('模型 Demo · 模拟双臂 / 折叠关节' if self.fresh else
+                         '模型 Demo · 等待新数据，保留姿态' if demo_active else
+                         '模型 Demo · 已停止，保留姿态' if self.received_pose else '模型 Demo · 等待启动')
+                warning = [name for side, name in [('left', '左腕'), ('right', '右腕')]
+                           if self.wrist_collision.get(side)]
+                title += '\n前臂壳与腕壳网格相交时，对应腕部显示红色'
+                if warning:
+                    title += ' · '+ ' / '.join(warning)
+                self.title.set_text(title)
+            else:
+                self.title.set_text('实体模型 · 实测双臂 / 折叠关节' if self.fresh else
+                                    '实体模型 · 静态参考' if not live_arms else '实体模型 · 无新反馈，保留最后姿态')
         self.area.queue_render()
