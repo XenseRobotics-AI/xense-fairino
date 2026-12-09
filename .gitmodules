@@ -2,6 +2,6 @@
 	path = third_party/fairino_ik
 	url = git@github.com:XenseRobotics-AI/fairino_ik.git
 	branch = main
-# DXHand has no confirmed shared URL. Configure the local source using tools/dxhand/init_submodule.sh.
 [submodule "third_party/tsensei_retarget"]
 	path = third_party/tsensei_retarget
+	url = git@github.com:XenseRobotics-AI/dxhand-workbench.git
